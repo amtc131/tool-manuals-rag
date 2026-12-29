@@ -73,6 +73,7 @@ def build_chat_model(settings: Settings) -> ChatModel:
         timeout_seconds=settings.llm_timeout_seconds,
         max_output_tokens=settings.llm_max_output_tokens,
         reasoning_effort=settings.llm_reasoning_effort,
+        temperature=settings.llm_temperature,
     )
 
 

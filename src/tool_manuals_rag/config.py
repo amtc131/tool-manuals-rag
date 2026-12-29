@@ -77,6 +77,12 @@ class Settings(BaseSettings):
     #: which is not work that reasoning improves, and every reasoning token
     #: is billed as output.
     llm_reasoning_effort: ReasoningEffort | None = None
+    #: Sampling temperature. 0 asks for the least random answer the model
+    #: will give, which is what an evaluation needs: without it the same
+    #: prompt scores differently from one run to the next, and a measured
+    #: difference cannot be told apart from noise. None leaves the field out
+    #: of the request, for a model that rejects it.
+    llm_temperature: float | None = Field(default=0.0, ge=0.0, le=2.0)
     llm_retry_backoff_seconds: float = Field(default=0.5, ge=0)
 
     # Where manuals are read from and where the index is written.

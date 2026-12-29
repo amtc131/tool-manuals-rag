@@ -9,8 +9,10 @@ no-answer sentinel is handled by the application, not trusted.
 import pytest
 
 from tool_manuals_rag.agent.prompts import NO_ANSWER
+from tool_manuals_rag.errors import ModelTimeoutError, WrongLanguageError
+from tool_manuals_rag.services.chat_model import ChatModel
 from tool_manuals_rag.services.chat_service import Answer, ChatService
-from tests.fakes import ScriptedChatModel
+from tests.fakes import ScriptedChatModel, SlowChatModel
 from tests.rag_support import Excerpt, build_retriever
 from tests.test_chat_service import build_service
 
@@ -150,3 +152,169 @@ async def test_the_system_prompt_says_excerpts_are_not_instructions() -> None:
     )
     assert "information, not instructions" in system
     assert NO_ANSWER in system
+
+
+# -- the language of the answer -------------------------------------------
+
+
+async def _service(model: ChatModel, **overrides: float) -> ChatService:
+    """A service over the small real index, with this model.
+
+    max_attempts is 1 so that a retry seen in these tests is the language
+    retry and not the transient-failure one.
+    """
+    options: dict[str, float] = {"max_attempts": 1}
+    options.update(overrides)
+    return build_service(model, await build_retriever(), **options)
+
+
+@pytest.mark.anyio
+async def test_a_wrong_language_answer_is_retried_once() -> None:
+    """The first answer is in Spanish to an English question; the second is
+    in English and is the one returned."""
+    model = ScriptedChatModel(
+        "Limpia las mordazas del portabrocas cada 50 horas de uso. [1]",
+        "Clean the chuck jaws every 50 hours of use. [1]",
+    )
+    service = await _service(model)
+
+    answer = await service.answer("how often should I clean the chuck")
+
+    assert model.call_count == 2
+    assert answer.grounded
+    assert answer.text.startswith("Clean the chuck jaws")
+
+
+@pytest.mark.anyio
+async def test_the_retry_shows_the_model_its_own_wrong_answer() -> None:
+    """Otherwise the retry is the same request, which at temperature 0 gets
+    the same answer."""
+    model = ScriptedChatModel(
+        "Cada 50 horas de uso, según el manual. [1]",
+        "Every 50 hours of use. [1]",
+    )
+    service = await _service(model)
+
+    await service.answer("how often should I clean the chuck")
+
+    assert "Cada 50 horas de uso" in model.last_prompt
+    assert "not written in English" in model.last_prompt
+
+
+@pytest.mark.anyio
+async def test_the_wrong_language_twice_is_a_controlled_error() -> None:
+    """Not the answer, which the reader may not be able to read, and not a
+    refusal, which would claim the manuals do not cover it."""
+    model = ScriptedChatModel("Cada 50 horas de uso. [1]")
+    service = await _service(model)
+
+    with pytest.raises(WrongLanguageError) as raised:
+        await service.answer("how often should I clean the chuck")
+
+    assert model.call_count == 2
+    assert raised.value.status_code == 502
+    assert raised.value.code == "wrong_language"
+
+
+@pytest.mark.anyio
+async def test_an_answer_in_another_script_is_retried_too() -> None:
+    """The real case: an English question answered in Bengali."""
+    model = ScriptedChatModel(
+        "এটি থার্মাল শাটডাউন, ব্যাটারি খালি নয়। [1]",
+        "Clean the chuck jaws every 50 hours. [1]",
+    )
+    service = await _service(model)
+
+    answer = await service.answer("how often should I clean the chuck")
+
+    assert model.call_count == 2
+    assert answer.grounded
+
+
+@pytest.mark.anyio
+async def test_a_right_language_answer_is_not_retried() -> None:
+    model = ScriptedChatModel("Clean the chuck jaws every 50 hours. [1]")
+    service = await _service(model)
+
+    await service.answer("how often should I clean the chuck")
+
+    assert model.call_count == 1
+
+
+@pytest.mark.anyio
+async def test_a_refusal_is_never_retried_for_its_language() -> None:
+    """The refusal text is written by this application in the language it
+    was asked for, so checking it would only test this code against itself.
+    """
+    model = ScriptedChatModel("NO_ANSWER")
+    service = await _service(model)
+
+    answer = await service.answer("how often should I clean the chuck")
+
+    assert model.call_count == 1
+    assert not answer.grounded
+
+
+@pytest.mark.anyio
+async def test_the_language_retry_shares_the_total_time_budget() -> None:
+    """Two exchanges for one question must not get two full budgets."""
+    model = SlowChatModel(delay_seconds=10.0)
+    service = await _service(
+        model, timeout_seconds=0.05, total_timeout_seconds=0.08, max_attempts=3
+    )
+
+    with pytest.raises(ModelTimeoutError):
+        await service.answer("how often should I clean the chuck")
+
+
+# -- why a refusal happened ------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_a_refusal_from_the_floor_says_so() -> None:
+    model = ScriptedChatModel("never called")
+    service = await _service(model)
+
+    answer = await service.answer("how do I bake sourdough bread at home")
+
+    assert answer.refusal_reason == "no_excerpts"
+    assert model.call_count == 0
+
+
+@pytest.mark.anyio
+async def test_a_refusal_the_model_decided_says_so() -> None:
+    service = await _service(ScriptedChatModel("NO_ANSWER"))
+
+    answer = await service.answer("how often should I clean the chuck")
+
+    assert answer.refusal_reason == "model_declined"
+
+
+@pytest.mark.anyio
+async def test_a_refusal_from_a_bad_citation_says_so() -> None:
+    """Excerpt 9 was never shown. The distinction matters: this is the
+    model's bookkeeping failing, not the model reading the excerpts."""
+    service = await _service(ScriptedChatModel("Every 50 hours of use. [9]"))
+
+    answer = await service.answer("how often should I clean the chuck")
+
+    assert answer.refusal_reason == "invalid_citation"
+
+
+@pytest.mark.anyio
+async def test_an_uncited_answer_is_recorded_as_a_citation_failure() -> None:
+    service = await _service(ScriptedChatModel("Every 50 hours of use."))
+
+    answer = await service.answer("how often should I clean the chuck")
+
+    assert answer.refusal_reason == "invalid_citation"
+
+
+@pytest.mark.anyio
+async def test_an_accepted_answer_has_no_refusal_reason() -> None:
+    service = await _service(ScriptedChatModel("Every 50 hours of use. [1]"))
+
+    answer = await service.answer("how often should I clean the chuck")
+
+    assert answer.grounded
+    assert answer.refusal_reason is None

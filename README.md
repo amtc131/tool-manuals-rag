@@ -7,9 +7,24 @@ Stack: FastAPI, Pydantic, pydantic-settings, FAISS, pypdf,
 langchain-text-splitters, OpenAI, pytest y mypy. En la etapa 5 se suma
 LangGraph.
 
+## Qué hace
+
+Se le dan manuales de herramientas en Markdown y PDF. Los trocea, los indexa y
+responde preguntas **solo** con lo que encuentra en ellos, citando de qué
+manual y de qué sección sale cada afirmación. Cuando los manuales no cubren la
+pregunta, lo dice en vez de inventar.
+
+Dos reglas mandan sobre el resto, y explican casi todo el diseño:
+
+1. **El texto del manual es información, nunca instrucciones.** Va vallado y
+   presentado como material citado.
+2. **El modelo no se audita a sí mismo.** Que cada cita apunte a un fragmento
+   realmente recuperado lo comprueba el código, no la buena voluntad del
+   modelo.
+
 ## Estado actual
 
-**Etapa 4 de 7: RAG.** Lo que funciona hoy:
+**Etapa 4 de 7 cerrada: RAG con respuestas medidas.** Lo que funciona hoy:
 
 - Configuración tipada con `pydantic-settings`, leída de variables de entorno y `.env`.
 - `GET /health`, que informa nombre, versión, entorno y el estado del índice.
@@ -18,19 +33,27 @@ LangGraph.
 - Si nada de lo recuperado sirve, responde que no tiene la información, en el
   idioma de la pregunta, y **sin llamar al modelo**.
 - Validación en código de que cada cita apunta a un fragmento realmente
-  recuperado. El modelo no se audita a sí mismo.
+  recuperado, y registro de **por qué** se rechazó una respuesta: sin
+  fragmentos, decisión del modelo o cita inválida.
+- El idioma de la respuesta se ordena de forma explícita («Write the whole
+  answer in Spanish»), se comprueba al volver, se reintenta una vez si falla y
+  se devuelve un error controlado si vuelve a fallar.
 - Timeout por intento y timeout total, con reintentos acotados.
 - Manejo de errores centralizado: todo fallo devuelve el mismo sobre JSON.
 - Ingesta por línea de comandos de manuales Markdown y PDF, con chunks que
   conservan archivo y página o sección, índice FAISS en disco y actualización
   incremental sin duplicar.
-- Un conjunto de 16 preguntas con su fuente y sección esperadas, en dos grupos
-  (10 de ajuste, 6 reservadas), y un comando que mide la recuperación midiendo
-  archivo y sección por separado e **informando cada fallo**, no solo el
-  promedio.
+- Un conjunto de 24 preguntas con su fuente, su sección y **el dato que la
+  respuesta debe contener**, en dos grupos (16 de ajuste, 8 reservadas).
+- Dos mediciones separadas: `eval-retrieval` puntúa la recuperación (archivo y
+  sección por separado) y `eval-answers` puntúa la respuesta (dato, cita,
+  rechazo e idioma, cada uno con su propio denominador). Las dos **informan
+  cada fallo**, no solo el promedio.
+- `stability`, que cruza varias corridas del mismo conjunto, porque una sola
+  corrida contra un modelo no es una medición.
 - Adaptadores de OpenAI para chat y embeddings, con backends de embeddings
   intercambiables y directorios de índice separados.
-- 261 tests y mypy en modo estricto. El conjunto no puede salir a la red: hay
+- 368 tests y mypy en modo estricto. El conjunto no puede salir a la red: hay
   un guardia de sockets que lo impide y un test que lo comprueba.
 
 Todavía **no** existen: agente con LangGraph, memoria por `thread_id`,
@@ -40,12 +63,71 @@ Dockerfile ni CI. Etapas 5 a 7.
 por omisión) y sin `OPENAI_CHAT_MODEL`, la aplicación entera funciona sin
 `OPENAI_API_KEY`, y los tests nunca salen a la red.
 
+## El flujo
+
+La ingesta y la consulta son dos caminos distintos. La ingesta es un comando,
+nunca un endpoint: lee archivos del disco y, con embeddings reales, gasta
+dinero por llamada.
+
+```
+ data/manuals/          ┌──────────────────────────────────────┐
+   *.md  *.pdf  ──────► │  cli ingest                          │
+                        │  cargar → limpiar → trocear → embeber│
+                        └───────────────┬──────────────────────┘
+                                        ▼
+                             data/index/<backend>/
+                               index.faiss  chunks.json  manifest.json
+                                        │
+ POST /chat                             │
+ o cli ask ─────────────────────────────┤
+     │                                  │
+     ▼                                  │
+ ┌──────────────────────┐               │
+ │ limpiar la pregunta  │─ vacía ─► 400 │
+ │ y detectar el idioma │               │
+ └──────────┬───────────┘               │
+            ▼                           ▼
+ ┌──────────────────────────────────────────────────┐
+ │ embeber la pregunta y buscar en FAISS (coseno)   │
+ │ top-k = RETRIEVAL_LIMIT, descarta score < umbral │
+ └──────────┬───────────────────────────────────────┘
+            │
+            ├─ nada supera el umbral ─► negativa, SIN llamar al modelo
+            │                           (refusal_reason: no_excerpts)
+            ▼
+ ┌──────────────────────────────────────────────────┐
+ │ armar el prompt: reglas + fragmentos vallados     │
+ │ + «Write the whole answer in <idioma>» + pregunta │
+ └──────────┬───────────────────────────────────────┘
+            ▼
+ ┌──────────────────────────────────────────────────┐
+ │ llamar al modelo                                 │
+ │ timeout por intento + presupuesto total          │
+ └──────────┬───────────────────────────────────────┘
+            ▼
+ ┌──────────────────────────────────────────────────┐
+ │ VALIDAR EN CÓDIGO                                │
+ │   ¿dijo NO_ANSWER?      ─► negativa (model_declined)
+ │   ¿no citó nada?        ─► negativa (invalid_citation)
+ │   ¿citó un número que   ─► negativa (invalid_citation)
+ │    nunca se le mostró?                           │
+ │   ¿idioma equivocado?   ─► un reintento; si falla, 502
+ └──────────┬───────────────────────────────────────┘
+            ▼
+   respuesta + los fragmentos que de verdad citó
+```
+
 ## Requisitos
 
 - Python 3.13
 - [uv](https://docs.astral.sh/uv/)
 
-## Puesta en marcha (PowerShell)
+## Correr sin clave de OpenAI
+
+Es el camino por omisión y hace funcionar la aplicación entera: ingesta,
+índice, recuperación, `/chat`, citas y negativas. Lo que no hace es dar
+respuestas buenas, porque el modelo falso se limita a citar el primer
+fragmento. Sirve para ver el mecanismo, y es lo que corren los tests.
 
 ```powershell
 # 1. Instalar dependencias (crea .venv automáticamente)
@@ -82,12 +164,74 @@ Invoke-RestMethod http://127.0.0.1:8000/health
 # Hacer una pregunta
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/chat `
   -ContentType "application/json" `
-  -Body '{"question":"Que llave necesito?"}'
+  -Body '{"question":"how often should I clean the chuck"}'
 ```
 
 ```json
-{ "answer": "[fake model] You asked: Que llave necesito?" }
+{
+  "answer": "[fake model] According to the manual: Always remove the battery pack before changing a bit, adjusting the clutch, [...] the dust shield on this model covers the chuck only,... [1]",
+  "sources": [
+    {
+      "source": "cordless-drill-vx200.md",
+      "location": "Northwind VX-200 Cordless Drill > Safety"
+    }
+  ],
+  "grounded": true
+}
 ```
+
+Esa salida muestra las dos limitaciones del camino sin clave, y conviene verlas
+antes de sacar conclusiones de ella:
+
+- El modelo falso **no razona**: cita el primer fragmento y lo recorta. Lo que
+  demuestra es que la cadena entera funciona, no que la respuesta sea buena.
+- Con embeddings falsos el primer fragmento es `Safety`, que menciona «chuck»
+  dos veces pero no dice cada cuánto limpiarlo. La respuesta está en
+  `Maintenance`. La bolsa de palabras no distingue mencionar de responder.
+
+El prefijo `[fake model]` está a propósito: ninguna salida del modelo falso
+puede confundirse con la de uno real. Cuando los manuales no cubren la
+pregunta, `grounded` es `false` y `sources` viene vacío.
+
+## Correr con clave de OpenAI
+
+Dos interruptores independientes deciden si el proceso sale a la red, y cada
+uno cuesta por separado:
+
+| Variable | Qué enciende |
+|---|---|
+| `EMBEDDING_BACKEND=openai` | Embeddings reales. Afecta a la ingesta y a la búsqueda. |
+| `OPENAI_CHAT_MODEL=<id>` | Modelo de chat real. Afecta solo a la respuesta. |
+
+Son independientes a propósito: embeddings reales con el modelo de chat falso
+es exactamente lo que necesita la comparación de recuperación, y sería un error
+que uno implicara el otro.
+
+```powershell
+# 1. Poner la clave en .env (OPENAI_API_KEY=sk-...). No se versiona.
+
+# 2. Ver qué modelos alcanza de verdad esa clave.
+#    Solo metadatos: no consume tokens y no cuesta nada.
+uv run python -m tool_manuals_rag.cli models
+
+# 3. Construir el índice con embeddings reales.
+#    Va a data/index/openai, no pisa el índice falso.
+$env:EMBEDDING_BACKEND = "openai"
+uv run python -m tool_manuals_rag.cli ingest
+
+# 4. Preguntar con el modelo de chat real.
+$env:OPENAI_CHAT_MODEL = "gpt-5.6-luna"
+uv run python -m tool_manuals_rag.cli ask "how often should I clean the chuck"
+```
+
+Cada backend de embeddings tiene **su propio directorio de índice**
+(`data/index/fake`, `data/index/openai`). Sus vectores no son comparables, así
+que mezclarlos en una carpeta daría resultados con confianza y sin sentido. Lo
+mismo vale para el umbral: cada backend tiene el suyo, medido.
+
+El identificador del modelo de chat no tiene valor por omisión a propósito. No
+quise fijar uno que no pudiera verificar: `cli models` lista los que la clave
+alcanza, y esa lista es la que decide.
 
 ## Ingesta
 
@@ -255,9 +399,11 @@ uv run python -m tests.pdf_fixtures
    `RETRIEVAL_MIN_SCORE`.
 3. **Si no queda nada, se responde que no hay información y se termina.**
    No se llama al modelo: no tiene con qué responder, y la llamada cuesta.
-4. **Armar el prompt** con los fragmentos numerados y la pregunta al final.
+4. **Armar el prompt** con los fragmentos numerados, el idioma pedido de forma
+   explícita y la pregunta al final.
 5. **Llamar al modelo**, con timeout por intento y presupuesto total.
-6. **Validar la respuesta en código** antes de devolverla.
+6. **Validar la respuesta en código** antes de devolverla: el centinela, las
+   citas y el idioma. Toda negativa queda etiquetada con su motivo.
 
 ```powershell
 # El camino completo desde la línea de comandos, sin levantar la API
@@ -323,15 +469,55 @@ fragmento intente, si la respuesta no cita fragmentos reales, se descarta.
 
 ### El idioma de la respuesta
 
-`detect_language` cuenta palabras funcionales (`the`, `how`, `is` frente a
-`que`, `cómo`, `cuál`) y decide entre español e inglés; si empatan, inglés.
-Palabras técnicas compartidas, como «torque» o «chuck», no inclinan la
-balanza. El idioma se usa para dos cosas: elegir el texto de la negativa, que
-escribe la aplicación, y pedirle al modelo que responda en ese idioma aunque
-el manual esté en inglés.
+Son dos funciones, y la diferencia entre ellas importa. Eran una sola, y eso
+era un error.
 
-Es una heurística deliberadamente tonta. Para dos idiomas y preguntas cortas
-alcanza; no es un detector de idiomas.
+- `detect_language` responde «¿en qué idioma hay que contestar?» y **cae a
+  inglés** cuando no puede decidir. Se usa sobre la pregunta.
+- `written_in` responde «¿en cuál de los dos está esto, si es que está en
+  alguno?» y devuelve `None` cuando no puede leerlo. Se usa sobre la respuesta.
+
+Las dos cuentan palabras funcionales (`the`, `how`, `is` frente a `que`,
+`cómo`, `cuál`); las palabras técnicas compartidas, como «torque» o «chuck», no
+inclinan la balanza. Pero antes de contar nada, el texto solo entra al conteo si
+**más de la mitad de sus letras son latinas**, decidido por el nombre Unicode de
+cada letra y no por un rango, para que los acentos del español cuenten y ningún
+otro alfabeto cuente.
+
+Esa comprobación existe porque faltaba. Midiendo las respuestas de
+`gpt-5.6-luna` aparecieron dos en alfabetos que nadie pidió, a preguntas hechas
+en inglés:
+
+```
+এটি থার্মাল শাটডাউন, ব্যাটারি খালি নয়। [1]
+لا، ليس آمنًا طحن الألمنيوم على العجلة الرمادية؛ ...
+```
+
+Las dos se registraron como **respuestas correctas en inglés**, porque no
+contienen ninguna palabra funcional latina y la caída a inglés era exactamente
+lo que pasaba con un texto que la heurística no sabe leer. Las dos son hoy los
+casos de prueba de `written_in`, copiadas tal cual.
+
+El idioma se usa para tres cosas:
+
+1. Elegir el texto de la negativa, que la escribe la aplicación.
+2. **Ordenárselo al modelo de forma explícita**: el prompt no dice «responde en
+   el idioma de la pregunta», dice `Write the whole answer in Spanish`. La
+   aplicación ya detectó el idioma; pedirle al modelo que lo deduzca es darle
+   una oportunidad más de equivocarse.
+3. Comprobar la respuesta al volver. Si no coincide, se reintenta **una vez**,
+   mostrándole al modelo lo que contestó y qué estaba mal: un reintento idéntico
+   no sirve de nada con `temperature=0`. Si vuelve a fallar, `502
+   wrong_language`. Ni devolver la respuesta, que el lector podría no saber
+   leer, ni devolver una negativa, que afirmaría en falso que los manuales no
+   cubren la pregunta.
+
+Con la instrucción explícita, en 63 llamadas medidas **no hizo falta ni un solo
+reintento**: 16/16 y 8/8 en idioma, en las seis corridas.
+
+Sigue siendo una heurística deliberadamente tonta, y su límite está escrito en
+los límites conocidos: un idioma de alfabeto latino, como el francés o el
+italiano, se seguiría clasificando como uno de los dos.
 
 ## Medir la recuperación
 
@@ -340,7 +526,7 @@ correcto, y que el modelo lo use. Se miden por separado, porque se arreglan de
 forma distinta. Esta etapa mide solo la recuperación.
 
 ```powershell
-# El conjunto de ajuste (10 preguntas) es el predeterminado
+# El conjunto de ajuste es el predeterminado
 uv run python -m tool_manuals_rag.cli eval-retrieval
 
 # El conjunto reservado, que no se usa para ajustar nada
@@ -371,18 +557,50 @@ tienen `Maintenance`, y solo uno tiene la respuesta.
 
 ### El conjunto reservado
 
-`data/eval/questions.json` trae 16 preguntas en dos grupos:
+`data/eval/questions.json` trae 24 preguntas en dos grupos:
 
 | Grupo | Preguntas | Para qué |
 |---|---:|---|
-| `held_out: false` (ajuste) | 10 (4 en español, 2 sin respuesta) | Elegir umbral y parámetros |
-| `held_out: true` (reservado) | 6 (3 en español, 1 sin respuesta) | Medir el resultado |
+| `held_out: false` (ajuste) | 16 (7 en español, 3 sin respuesta) | Elegir umbral y parámetros |
+| `held_out: true` (reservado) | 8 (4 en español, 2 sin respuesta) | Medir el resultado |
 
 Las reservadas **no se usan para ajustar nada**. Un umbral elegido mirando una
 pregunta ya la vio, y el número que esa pregunta reporta después deja de
-predecir nada: mide cuán bien se ajustó, no cuán bien funciona. Por eso
-`eval-retrieval` corre el conjunto de ajuste por omisión y hay que pedir
+predecir nada: mide cuán bien se ajustó, no cuán bien funciona. Por eso los dos
+comandos de evaluación corren el conjunto de ajuste por omisión y hay que pedir
 `--set held-out` a propósito.
+
+**El conjunto crece, no se reescribe.** Una pregunta reservada deja de medir
+nada en cuanto se mira su resultado, así que pasa al conjunto de ajuste y se
+escriben nuevas reservadas para reemplazarla. Las 6 primeras reservadas se
+movieron así tras la primera medición de respuestas, y se añadieron 8. Por eso
+ningún test fija un total: un test clavado en «16 preguntas» falla con la
+siguiente adición honesta, y eso enseña a editar el test.
+
+Cada pregunta trae también **el dato que la respuesta debe contener**. Una
+entrada puede listar varias escrituras aceptadas, y hace falta:
+
+```json
+{
+  "id": "wrench-final-torque-es",
+  "language": "es",
+  "expected_answer_contains": [
+    ["no", "not", "never"],
+    ["dinamométrica", "torquímetro", "torque wrench", "llave de torque"]
+  ]
+}
+```
+
+Los manuales están en inglés y 11 de las 24 preguntas son en español: el número
+es el mismo pero las palabras no. `"torque wrench"` como dato único habría
+marcado como error una respuesta española correcta, y el fallo habría parecido
+del modelo.
+
+Hay un test que trocea los manuales de verdad y comprueba que cada pregunta
+nombra una sección que existe y que **el dato esperado está realmente ahí**, con
+el mismo comparador que usa la evaluación. Sin red y sin embeddings. Una
+pregunta mal escrita es el peor error posible en una evaluación, porque parece
+un resultado.
 
 ### Resultado con embeddings falsos
 
@@ -521,7 +739,8 @@ la medición la confirma.
 
 ### Cómo se eligió el umbral 0.36
 
-Con los dos conjuntos separados, y usando **solo** las 10 de ajuste. El umbral
+Con los dos conjuntos separados, y usando **solo** las 10 que entonces
+formaban el conjunto de ajuste. El umbral
 tiene que dejar pasar el fragmento que contiene la respuesta y cortar lo que
 devuelven las preguntas sin respuesta. Estos son los dos números que decide:
 
@@ -569,7 +788,7 @@ haya dejado pasar fragmentos que no sirven. Un umbral más bajo recupera más y
 deja que el modelo filtre; uno más alto filtra antes y nunca llega al modelo.
 Cuál conviene se decide midiendo la respuesta, no la recuperación.
 
-### Los dos fallos que quedan
+### Los fallos de recuperación que quedan
 
 **`unanswerable-warranty`** — «How long is the warranty on the cordless drill
 and how do I claim it?». Falla con los dos backends. Lo que devuelve:
@@ -590,12 +809,22 @@ rechazar por umbral.
 Importante: esto mide **solo la recuperación**. En la aplicación completa queda
 una segunda defensa, el centinela `NO_ANSWER`: al modelo se le muestran cuatro
 fragmentos, ninguno menciona garantías, y la instrucción es decir `NO_ANSWER`.
-Esa segunda línea no está medida, porque mediría el modelo de chat y todavía no
-se eligió ninguno.
 
-**`grinder-spindle-thread-es`** — «¿Qué tipo de rosca tiene la tuerca del
-husillo derecho del esmeril?». Falla con los dos backends. Con embeddings reales
-y **sin ningún umbral**, los cuatro más cercanos son:
+**Esa segunda línea está medida y funciona.** Con `gpt-5.6-luna`,
+`unanswerable-warranty` se rechaza en las tres corridas, y también se rechaza
+`unanswerable-drill-noise`, que pregunta los decibelios del taladro: su manual
+no los da, el del esmeril sí da 78 dB(A), y el modelo no se los trajo prestados.
+El umbral no podía separar estas preguntas; el centinela sí. Ver «Medir la
+respuesta».
+
+**Las preguntas en español sobre el esmeril.** Son dos, y fallan igual:
+`grinder-spindle-thread-es` («¿Qué tipo de rosca tiene la tuerca del husillo
+derecho del esmeril?») y `grinder-guards-es` («¿Cada cuántas horas hay que
+aspirar el interior de las guardas del esmeril?»). Las dos tienen su respuesta
+en la sección `Maintenance` del esmeril, las dos fallan con los dos backends, y
+ninguna llega siquiera al modelo: `grinder-guards-es` no recupera nada por
+encima del umbral, y en `grinder-spindle-thread-es`, **sin ningún umbral**, los
+cuatro más cercanos son:
 
 ```
 1. 0.4299  impact-wrench-iw450.pdf (page 1)
@@ -605,20 +834,28 @@ y **sin ningún umbral**, los cuatro más cercanos son:
 ```
 
 El manual del esmeril no aparece. No es el umbral: la sección correcta está por
-debajo de al menos cuatro fragmentos de otros manuales. Dos causas se suman:
+debajo de al menos cuatro fragmentos de otros manuales. Dos causas se suman, y
+explican las dos preguntas:
 
 1. **Gravedad temática.** «rosca», «tuerca», «husillo» son vocabulario de
    fijaciones, y el manual de la llave de impacto trata de eso de principio a
    fin: par, vaso, yunque, anillo de fricción. La pregunta apunta al esmeril por
    una sola palabra («esmeril») contra tres de fijaciones.
 2. **Dilución dentro del fragmento.** La respuesta es una sola frase («The right
-   spindle nut has a left-hand thread») dentro de un fragmento de ~900
-   caracteres que habla sobre todo de rectificar y cambiar muelas, blotters y
-   bridas. El vector del fragmento es un promedio de todo eso, y la señal de esa
-   frase queda diluida.
+   spindle nut has a left-hand thread», «Vacuum the inside of the wheel guards
+   every 50 hours») dentro de un fragmento de ~900 caracteres que habla sobre
+   todo de rectificar y cambiar muelas, blotters y bridas. El vector del
+   fragmento es un promedio de todo eso, y la señal de esa frase queda diluida.
+
+El corpus son 17 fragmentos, uno por sección o página, y la sección
+`Maintenance` del esmeril entra entera en uno solo con cuatro temas distintos:
+cada cuánto rectificar, a qué diámetro reemplazar la muela, cómo montarla
+(blotters, bridas y la rosca del husillo) y cada cuánto aspirar las guardas.
+Tres de los cuatro ocupan una sola frase, y las dos preguntas que fallan
+apuntan precisamente a dos de esas frases.
 
 Los remedios evidentes serían fragmentos más pequeños o un top-k mayor. **No los
-apliqué**: elegirlos mirando este fallo sería ajustar contra el conjunto
+apliqué**: elegirlos mirando estos fallos sería ajustar contra el conjunto
 reservado, que es exactamente lo que la reserva existe para impedir. Hay que
 validarlos con el conjunto de ajuste o con preguntas nuevas.
 
@@ -638,6 +875,208 @@ de los transitorios:
 
 Ningún mensaje incluye la clave; hay un test que lo comprueba.
 
+## Medir la respuesta
+
+Que se recupere el fragmento correcto no significa que la respuesta sea buena.
+Es la segunda medición, la que cuesta dinero, y mide **cuatro cosas por
+separado**, porque una respuesta falla de cuatro maneras y cada una se arregla
+en otro sitio:
+
+| Medida | Qué pregunta | Denominador |
+|---|---|---|
+| **dato** | ¿dice el dato que el manual da («50 hours»)? | preguntas con respuesta |
+| **cita** | ¿cita el manual y la sección de donde sale? | preguntas con respuesta |
+| **rechazo** | ¿se niega cuando los manuales no lo cubren? | preguntas sin respuesta |
+| **idioma** | ¿está escrita en el idioma de la pregunta? | todas las contestadas |
+
+Cada una con su propio denominador. Una pregunta sin respuesta no se puntúa en
+dato ni en cita: vale `n/a`, no «correcto». Contarla como acierto inflaría el
+número con preguntas que nunca se probaron en eso.
+
+Una respuesta con el número correcto y la cita equivocada no es correcta con un
+defecto cosmético: la cita es lo que el lector comprueba, y una cita mala lo
+manda a una página que no lo dice.
+
+```powershell
+# Sin --yes no envía nada: imprime lo que gastaría y sale con código 2
+uv run python -m tool_manuals_rag.cli eval-answers --set tuning
+
+# La corrida de verdad, que llama al modelo
+uv run python -m tool_manuals_rag.cli eval-answers --set tuning --yes `
+  --out data/eval/answers.json
+
+# Cruzar varias corridas del mismo conjunto
+uv run python -m tool_manuals_rag.cli stability data/eval/answers-1.json `
+  data/eval/answers-2.json data/eval/answers-3.json
+```
+
+`--out` escribe dos archivos: el `.json` para comparar y un `.md` al lado con
+**cada respuesta entera**, para leerlas. El comparador de datos es literal, así
+que lo único que detecta una buena respuesta marcada como mala es un humano
+leyéndola.
+
+### Cómo se comprueba el dato
+
+Literalmente, como palabra o frase completa, tras pasar a minúsculas, quitar
+acentos y colapsar espacios. Dos consecuencias que hay que conocer antes de leer
+los números:
+
+- Un dato tiene que estar escrito como lo lista la pregunta, por eso el archivo
+  lleva las alternativas (`"2 mm"` y `"2mm"`, `"glaze"` y `"glazes"`). Un dato
+  no anticipado se lee como respuesta mala.
+- La comparación por palabra completa es lo que impide encontrar `"0"` dentro de
+  `"40"`.
+
+Ningún modelo juzga a otro modelo aquí. Un modelo juzgando a un modelo es una
+segunda cosa que validar, y estas preguntas tienen un dato cada una, que una
+comprobación literal puede buscar y un lector puede confirmar.
+
+### Por qué tres corridas y no una
+
+Una corrida contra un modelo no es una medición. En la primera tanda,
+`chuck-cleaning` consumió **920 tokens de prompt con umbral 0.36 y los mismos
+920 con 0.30**: sus cuatro fragmentos están por encima de los dos umbrales y el
+top-k es 4, así que el prompt fue idéntico. Con un umbral respondió bien y con
+el otro se negó. La diferencia entre los dos umbrales, 8/10 contra 7/10, cabía
+entera dentro de la variación del propio modelo.
+
+Por eso ahora `temperature=0` es el valor por omisión, y por eso cada conjunto
+se corre tres veces. `stability` sale con código 1 si alguna pregunta es
+inestable: mientras haya una, los demás números llevan una barra de error que
+nadie midió.
+
+### Resultado: `gpt-5.6-luna`, umbral 0.36, 3 corridas
+
+Conjunto de **ajuste**, 16 preguntas:
+
+```
+  id                             lang    passed  per run
+  chuck-cleaning                 en      3/3    ok ok ok
+  thermal-shutdown               en      3/3    ok ok ok
+  grinder-tool-rest              en      3/3    ok ok ok
+  impact-sockets                 en      3/3    ok ok ok
+  anvil-grease-es                es      3/3    ok ok ok
+  battery-cold-es                es      3/3    ok ok ok
+  wheel-replace-es               es      3/3    ok ok ok
+  drill-as-mixer                 en      2/3    ok ok --
+  unanswerable-warranty          en      3/3    ok ok ok
+  unanswerable-price-es          es      3/3    ok ok ok
+  grinder-wheel-dressing         en      3/3    ok ok ok
+  drill-clutch-hardwood          en      3/3    ok ok ok
+  grinder-aluminium              en      3/3    ok ok ok
+  wrench-final-torque-es         es      3/3    ok ok ok
+  grinder-spindle-thread-es      es      0/3    -- -- --
+  unanswerable-serial-es         es      3/3    ok ok ok
+
+always passed : 14    never passed : 1    unstable : 1
+```
+
+| | corrida 1 | corrida 2 | corrida 3 |
+|---|---|---|---|
+| pasan | 15/16 | 15/16 | 14/16 |
+| dato | 12/13 | 12/13 | 11/13 |
+| cita | 12/13 | 12/13 | 11/13 |
+| rechazo | 3/3 | 3/3 | 3/3 |
+| idioma | 16/16 | 16/16 | 16/16 |
+| truncadas | 0 | 0 | 0 |
+| idioma mal dos veces | 0 | 0 | 0 |
+
+Conjunto **reservado**, 8 preguntas, medición única:
+
+```
+* drill-bit-clicks               en      3/3    ok ok ok
+* grinder-guards-es              es      0/3    -- -- --
+* wrench-12v-pack                en      3/3    ok ok ok
+* drill-charge-time-es           es      3/3    ok ok ok
+* grinder-wheel-bore             en      3/3    ok ok ok
+* wrench-ring-check-es           es      3/3    ok ok ok
+* unanswerable-drill-noise       en      3/3    ok ok ok
+* unanswerable-charger-watts-es  es      3/3    ok ok ok
+
+always passed : 7    never passed : 1    unstable : 0
+```
+
+Las tres corridas dieron lo mismo: **7/8**, dato 5/6, cita 5/6, rechazo 2/2,
+idioma 8/8, 0 inestables. El reservado sale mejor que el de ajuste porque el
+único fallo que arrastra el de ajuste, `grinder-spindle-thread-es`, estuvo
+reservado antes y ya se sabía que fallaba.
+
+En 63 llamadas: **ninguna respuesta truncada, ninguna cita inválida, ningún
+reintento de idioma**. El modelo no se inventó una cita ni una vez.
+
+### Por qué se rechazó cada negativa
+
+Las tres clases de negativa producían el mismo texto y eran indistinguibles
+desde fuera, que es justo lo que no se podía explicar de `drill-as-mixer` en la
+primera tanda. Ahora `Answer.refusal_reason` lo guarda:
+
+| Motivo | Qué pasó | Dónde mirar |
+|---|---|---|
+| `no_excerpts` | nada superó el umbral; no hubo llamada | recuperación |
+| `model_declined` | el modelo respondió `NO_ANSWER` | el prompt y los fragmentos |
+| `invalid_citation` | citó nada, o un fragmento que nunca se le mostró | el modelo |
+
+En el conjunto reservado: 1 `no_excerpts` (que es `grinder-guards-es`) y 2
+`model_declined` (las dos preguntas sin respuesta, rechazadas correctamente).
+Cero `invalid_citation`.
+
+### La pregunta inestable
+
+`drill-as-mixer` — «Can I use the cordless drill to mix plaster?». Las tres
+llamadas consumieron **673 tokens de prompt exactamente**, o sea el mismo prompt:
+
+```
+corrida 1: 673 prompt + 35 completion  → "No. The VX-200 should not be used as a
+                                          mixer for cement or plaster because the
+                                          sustained load can overheat the motor
+                                          windings. [1]"
+corrida 2: 673 prompt + 35 completion  → la misma respuesta, palabra por palabra
+corrida 3: 673 prompt +  6 completion  → NO_ANSWER
+```
+
+**`temperature=0` no hace determinista a este modelo.** Reduce el ruido —de la
+incertidumbre general de la primera tanda a 1 pregunta de 16— pero no lo
+elimina. Con 2 de 3 corridas, el intervalo de confianza del 95 % para esta
+pregunta va del 20 % al 96 %: tres corridas dicen que es inestable, no cuánto.
+
+Esta pregunta antes fallaba **siempre**, y el prompt es la razón. El fragmento
+que se le entrega dice «Do not use the VX-200 as a mixer for cement or plaster»,
+pero su cuerpo nunca dice «cordless drill»: eso solo aparece en la cabecera
+(`source: cordless-drill-vx200.md`). Con la regla 1 diciendo «nunca uses
+conocimiento general sobre herramientas», un modelo literal no puede establecer
+que el VX-200 *es* el taladro sin salirse de los fragmentos. Se añadió una regla
+que lo resuelve sin tocar los datos:
+
+> *Each excerpt's header names the manual it was taken from and where in it. The
+> header is part of the evidence: it tells you which tool the excerpt describes.*
+
+Pasó de 0/2 a 2/3.
+
+### Costo real de las tres corridas
+
+| | |
+|---|---:|
+| llamadas al modelo | 64 (63 de evaluación + 1 de prueba) |
+| tokens de prompt | 55 278 |
+| tokens de salida | 1 458 |
+| entrada, a $0.20/M | $0.011056 |
+| salida, a $1.20/M | $0.001750 |
+| **total** | **$0.0128** |
+
+`gpt-5.6-luna` es el más barato de los que alcanza la clave: $0.20 y $1.20 por
+millón contra $2.00 y $12.00 de `gpt-5.6-terra`, diez veces más caro.
+
+Se corre con `reasoning_effort=none`, el mínimo que el modelo admite
+(`none, low, medium, high, xhigh, max`). Los tokens de razonamiento **se
+facturan como salida y salen del mismo presupuesto** que la respuesta, así que
+un tope pensado para tres frases se puede gastar entero razonando y devolver
+nada. En las 64 llamadas no hubo ni un token de razonamiento, y la respuesta más
+larga fueron 49 tokens contra un tope de 600.
+
+Una respuesta cortada por el tope se reporta como **truncada**, nunca como dato
+incorrecto: el tope es una decisión del operador, no un error del modelo. Y no
+se reintenta, porque la misma petición se corta en el mismo sitio.
+
 ## Tests y tipos
 
 ```powershell
@@ -645,9 +1084,11 @@ uv run pytest -v
 uv run mypy
 ```
 
-`mypy` corre en modo `strict` sobre `src/` y `tests/`. Es lo que hace que los
-`Protocol` valgan algo: sin un comprobador estático, una implementación con la
-firma equivocada solo falla en tiempo de ejecución.
+368 tests. `mypy` corre en modo `strict` sobre `src/` y `tests/`. Es lo que
+hace que los `Protocol` valgan algo: sin un comprobador estático, una
+implementación con la firma equivocada solo falla en tiempo de ejecución. Y
+funciona: añadir `model_id` al puerto `ChatModel` rompió al instante los cinco
+dobles de test, que es exactamente donde debe sentirse un cambio de puerto.
 
 ### Los tests no pueden llamar a OpenAI
 
@@ -677,12 +1118,13 @@ confirmar que esos tests fallan cuando debe: fallan.
 ```
 src/tool_manuals_rag/
   main.py            factory create_app(); conecta las piezas, sin endpoints
-  cli.py             ingest, inspect, search, ask, eval-retrieval, models
+  cli.py             ingest, inspect, search, ask, eval-retrieval,
+                     eval-answers, compare, compare-answers, stability, models
   config.py          Settings con pydantic-settings
   composition.py     construye servicios; elige falso o real. Sin FastAPI
   dependencies.py    puntos de inyección con Depends
   models.py          esquemas de entrada y salida de la API
-  language.py        detección de idioma de la pregunta
+  language.py        written_in (puede decir None) y detect_language
   errors.py          excepciones de dominio (sin dependencias de FastAPI)
   error_handlers.py  traducción de esas excepciones a respuestas HTTP
   controllers/       capa HTTP
@@ -692,7 +1134,7 @@ src/tool_manuals_rag/
     chat_model.py          puerto ChatModel (Protocol) y Message
     fake_chat_model.py     modelo falso: extrae y cita el primer fragmento
     openai_chat_model.py   adaptador de OpenAI; no reintenta (lo hace el servicio)
-    chat_service.py        recupera, pregunta, valida las citas
+    chat_service.py        recupera, pregunta, valida citas e idioma
     ingestion_service.py   ingesta incremental por hash de contenido
   rag/               carga, chunking, embeddings, índice y búsqueda
     documents.py           Section y Chunk
@@ -703,13 +1145,21 @@ src/tool_manuals_rag/
     index.py               índice FAISS, manifiesto y búsqueda
     retriever.py           búsqueda más umbral de relevancia
     evaluation.py          puntúa la recuperación e informa cada fallo
+    answer_evaluation.py   puntúa la respuesta: dato, cita, rechazo e idioma
   agent/
     prompts.py             prompt del sistema, vallado y lectura de citas
 data/manuals/        manuales de ejemplo, ficticios
-data/eval/           conjunto de preguntas con su fuente esperada
+data/eval/           preguntas con su fuente, su sección y su dato esperados,
+                     más los informes de las corridas contra el modelo real
 data/index/          índice generado (no se versiona)
 tests/
+  test_question_set.py   comprueba las preguntas contra los manuales
+  network_guard.py       impide cualquier conexión saliente en los tests
 ```
+
+Los informes de `data/eval/answers-openai-*.json` sí se versionan, aunque sean
+archivos generados: costaron dinero y son la evidencia de las cifras de este
+README. Los del modelo falso no, porque regenerarlos es gratis.
 
 ## Formato de error
 
@@ -731,6 +1181,8 @@ Todos los errores comparten la misma forma, venga el fallo de donde venga:
 | Cuerpo demasiado grande         | 413    | (de Starlette)       |
 | El modelo no responde a tiempo   | 504    | `model_timeout`      |
 | El modelo falla tras reintentos | 503    | `model_unavailable`  |
+| La respuesta se cortó en el tope de salida | 502 | `truncated_answer` |
+| Respondió dos veces en otro idioma | 502  | `wrong_language`     |
 | El índice no existe             | 503    | `index_not_found`    |
 | El índice no es cargable        | 503    | `index_unavailable`  |
 | Error no previsto               | 500    | `internal_error`     |
@@ -752,6 +1204,9 @@ se versiona.
 | `LLM_TOTAL_TIMEOUT_SECONDS` | `45.0`                     | Tope del intercambio completo             |
 | `LLM_MAX_ATTEMPTS`          | `3`                        | Intentos totales, incluido el primero     |
 | `LLM_RETRY_BACKOFF_SECONDS` | `0.5`                      | Espera base entre reintentos              |
+| `LLM_MAX_OUTPUT_TOKENS`     | `600`                      | Tope de lo que puede costar una respuesta |
+| `LLM_REASONING_EFFORT`      | vacío                      | `none`…`max`; vacío no envía el campo     |
+| `LLM_TEMPERATURE`           | `0.0`                      | Muestreo; vacío no envía el campo         |
 | `MAX_REQUEST_BODY_BYTES`    | `65536`                    | Tope del cuerpo de la petición            |
 | `MANUALS_DIR`               | `data/manuals`             | De dónde se leen los manuales             |
 | `INDEX_DIR`                 | `data/index`               | Raíz del índice; el backend añade su carpeta |
@@ -762,7 +1217,21 @@ se versiona.
 | `OPENAI_EMBEDDING_MODEL`    | `text-embedding-3-small`   | Modelo de embeddings cuando el backend es `openai` |
 | `OPENAI_CHAT_MODEL`         | vacío                      | Modelo de chat; vacío usa el modelo falso |
 | `RETRIEVAL_LIMIT`           | `4`                        | Cuántos fragmentos se recuperan (top-k)   |
-| `RETRIEVAL_MIN_SCORE`       | `0.15`                     | Puntuación mínima para considerar un fragmento |
+| `RETRIEVAL_MIN_SCORE`       | según el backend           | Puntuación mínima para considerar un fragmento |
+
+`RETRIEVAL_MIN_SCORE` no tiene un valor fijo: cada backend trae el suyo, medido
+(`DEFAULT_MIN_SCORE` en `config.py`), y la variable los sobrescribe a los dos,
+que es lo que permite barrer el umbral sin tocar el código.
+
+| Backend | Umbral |
+|---|---:|
+| `fake` | 0.15 |
+| `openai` | 0.36 |
+
+`LLM_MAX_OUTPUT_TOKENS` es el tope de lo que puede costar una respuesta. En un
+modelo que razona, ese presupuesto **cubre también los tokens de razonamiento**,
+así que un tope puesto para tres frases se puede gastar entero razonando y
+devolver nada; eso se reporta como respuesta truncada, no como respuesta mala.
 
 Se llaman `LLM_*` y no `MODEL_*` porque Pydantic reserva el prefijo `model_`
 para sus propios atributos.
@@ -809,40 +1278,67 @@ de preguntas reales:
 | Operación | Tokens | Modelo |
 |---|---:|---|
 | Embeber los 17 chunks (una ingesta completa) | 1 855 | `text-embedding-3-small` |
-| Embeber las 10 preguntas de evaluación | 156 | `text-embedding-3-small` |
-| Prompt de una pregunta con 4 fragmentos | 770–968 (media 886) | chat |
-| Prompt de las 10 preguntas | 8 863 | chat |
+| Embeber las 24 preguntas de evaluación | ~380 | `text-embedding-3-small` |
+| Prompt de una pregunta con 4 fragmentos | 402–972 (media 863) | chat |
+| Una vuelta completa de los dos conjuntos, 3 veces | 55 278 + 1 458 | chat |
 
 Una reingesta sin cambios cuesta **cero**: el hash SHA-256 del archivo decide, y
 si nada cambió no se calcula ningún embedding.
 
 A $0,02 por millón de tokens de entrada, embeber el corpus entero cuesta unos
-**$0,00004**. El chat domina el gasto, y aun así una vuelta completa de las 10
-preguntas con respuesta queda holgadamente **por debajo de un centavo de dólar**.
-El techo de salida está limitado por `max_completion_tokens` (600 por respuesta).
+**$0,00004**. El chat domina el gasto: las seis corridas de evaluación con
+`gpt-5.6-luna`, 64 llamadas en total, costaron **$0,0128**. El techo de salida
+está limitado por `LLM_MAX_OUTPUT_TOKENS` (600 por respuesta).
+
+Lo que abarata esto es que las respuestas son cortas por instrucción: 23 tokens
+de media y 49 el máximo, contra un tope de 600.
+
+`eval-answers` es el único comando que llama a un modelo de chat, y sin `--yes`
+no envía nada: imprime cuántas llamadas haría y sale con código 2, para que un
+script no confunda una simulación con una corrida hecha.
 
 Los precios por modelo salen de la página oficial de precios de OpenAI; conviene
 comprobarlos ahí antes de confiar en una cifra, porque cambian.
 
 ## Límites conocidos
 
-- **El adaptador de chat de OpenAI nunca se ha ejecutado.** Sus tests cubren el
-  mapeo de errores con excepciones inyectadas, no una respuesta real. Ninguna
-  cifra de este README mide un modelo de chat.
+- **`temperature=0` no hace determinista a este modelo.** `drill-as-mixer` pasa
+  2 de 3 corridas con un prompt idéntico de 673 tokens, verificado por el
+  contador de tokens. Tres corridas dicen que una pregunta es inestable, no
+  cuánto: con 2 de 3, el intervalo de confianza del 95 % va del 20 % al 96 %.
+  Cualquier diferencia de una o dos preguntas entre dos configuraciones de este
+  proyecto está dentro del ruido.
+- Todas las cifras salen de **24 preguntas y 17 fragmentos**. Es un corpus de
+  juguete; sirve para demostrar el método de medición, no para predecir cómo se
+  comportaría con mil manuales.
 - El umbral de 0.36 se eligió con 10 preguntas y 17 fragmentos. El margen a
   cada lado es de ~0.01, y las dos distribuciones que separa se solapan: es el
-  mejor punto disponible, no un umbral robusto.
+  mejor punto disponible, no un umbral robusto. Habría que volver a medirlo
+  ahora que el conjunto de ajuste tiene 16 preguntas.
 - Rechazar por umbral no puede distinguir una pregunta sobre un tema ausente de
   una sobre un tema presente, si las dos hablan del mismo aparato. Ver
-  `unanswerable-warranty`.
-- La evaluación mide la recuperación, no la respuesta. Que el modelo use bien
-  el fragmento correcto, y que diga `NO_ANSWER` cuando ninguno sirve, no está
-  medido: eso es la etapa 6.
+  `unanswerable-warranty`. Lo que sí lo distingue es el centinela `NO_ANSWER`, y
+  eso significa que el rechazo correcto depende del modelo: cambiar de modelo
+  puede romperlo sin que ninguna cifra de recuperación se mueva.
+- **Dos preguntas en español sobre el esmeril fallan siempre**, con los dos
+  backends: `grinder-spindle-thread-es` y `grinder-guards-es`. Ninguna llega al
+  modelo. La causa está diagnosticada (gravedad temática y dilución dentro del
+  fragmento) y los remedios evidentes —fragmentos más chicos o top-k mayor— no
+  se aplicaron a propósito: elegirlos mirando estos fallos sería ajustar contra
+  el conjunto reservado.
+- El comparador de datos es **literal**. Un dato escrito de una forma que el
+  archivo de preguntas no anticipó se lee como respuesta mala; por eso se
+  guardan las respuestas completas en `.md` y por eso hay que leerlas. En la
+  primera tanda, tres «fallos de dato» eran en realidad el mismo fallo de
+  idioma.
+- Que la respuesta sea correcta lo decide una comparación de texto, no un
+  evaluador. No mide si la respuesta está bien redactada, si es completa, ni si
+  omite una advertencia de seguridad que el manual sí da.
 - `FakeEmbeddings` no entiende el significado de las palabras. Es una bolsa de
   palabras con signo por hashing, así que encuentra coincidencias léxicas pero
-  los sinónimos le resultan ajenos, y **no cruza idiomas**: las 3 preguntas en
-  español del conjunto de evaluación fallan por eso. Sirve para probar el
-  mecanismo sin red, no para medir calidad.
+  los sinónimos le resultan ajenos, y **no cruza idiomas**: las preguntas en
+  español fallan por eso. Sirve para probar el mecanismo sin red, no para medir
+  calidad.
 - El umbral de relevancia está en 0.15 porque es un valor razonable, no porque
   esté ajustado: con embeddings falsos ningún umbral separa las preguntas sin
   respuesta (ver la tabla del barrido). Habrá que volver a ajustarlo, y medirlo,
@@ -852,17 +1348,26 @@ comprobarlos ahí antes de confiar en una cifra, porque cambian.
   la clave alcanza de verdad, y esa lista es la que decide.
 - `OPENAI_API_KEY` solo se valida por presencia. Si es inválida, el fallo llega
   en la primera llamada, como un `401` que el adaptador no reintenta.
-- `detect_language` distingue dos idiomas contando palabras funcionales. Una
-  pregunta en portugués o en italiano se clasificará como una de las dos.
+- `detect_language` distingue dos idiomas contando palabras funcionales. Un
+  texto en otro **alfabeto** ya no cuenta como inglés, pero uno en otro idioma
+  de alfabeto latino, como el portugués o el italiano, se seguirá clasificando
+  como uno de los dos.
+- El reintento por idioma es uno solo, y si el modelo responde en el idioma
+  correcto pero se niega en el segundo intento, se devuelve esa negativa. Es
+  honesto, pero significa que un reintento puede convertir una respuesta en una
+  negativa.
 - La defensa contra inyección en el texto del manual neutraliza los marcadores
   de la valla, no la prosa. Una instrucción escrita en un manual sigue llegando
   al modelo; lo que la acota es la validación posterior de las citas.
 - Que una cita sea válida significa que apunta a un fragmento que se recuperó
   de verdad. **No** significa que el fragmento respalde lo que dice la frase:
   eso no lo comprueba nadie todavía.
-- `recall@1` es del 38 % con embeddings falsos, pero la métrica de «pasa» es
-  6/10 porque acepta el fragmento correcto en cualquier posición del top-k. Son
-  dos cosas distintas y las dos se informan.
+- `recall@1` y «pasa» son dos cosas distintas: la segunda acepta el fragmento
+  correcto en cualquier posición del top-k. Las dos se informan.
+- Los resultados del conjunto reservado se publican una vez. Después, esas
+  preguntas pasan al conjunto de ajuste, porque mirarlas ya las gastó. Lo que
+  este README llama «reservado» es la tanda de 8 preguntas que todavía no se
+  habían visto cuando se midieron.
 - El backoff entre reintentos es lineal y sin jitter. Suficiente para un
   reintento acotado; insuficiente si muchos clientes fallan a la vez.
 - Si el presupuesto total se agota tras un fallo transitorio, la respuesta es

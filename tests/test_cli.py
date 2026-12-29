@@ -325,8 +325,10 @@ def test_eval_retrieval_runs_the_tuning_set_by_default(
     main(["eval-retrieval", "--index", str(index_dir)])
 
     output = capsys.readouterr().out
-    assert "Question set:    tuning (10 questions)" in output
-    assert "grinder-wheel-dressing" not in output
+    # The count is not asserted: the set grows as reserved questions are
+    # promoted. What matters is which set ran.
+    assert "Question set:    tuning (" in output
+    assert "drill-bit-clicks" not in output
 
 
 def test_eval_retrieval_can_run_the_held_out_set(
@@ -340,8 +342,8 @@ def test_eval_retrieval_can_run_the_held_out_set(
     main(["eval-retrieval", "--index", str(index_dir), "--set", "held-out"])
 
     output = capsys.readouterr().out
-    assert "Question set:    held-out (6 questions)" in output
-    assert "grinder-wheel-dressing" in output
+    assert "Question set:    held-out (" in output
+    assert "drill-bit-clicks" in output
     assert "chuck-cleaning" not in output
 
 

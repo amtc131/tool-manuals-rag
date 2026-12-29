@@ -1,5 +1,5 @@
 {
-  "description": "Evaluation set for retrieval and answers. expected_source is the manual that contains the answer; expected_location_contains is a fragment of the page or heading path it should come from; expected_answer_contains is the datum the answer itself has to state, one entry per fact, each entry listing the spellings that count as that fact (the answer must match one spelling of every entry). Alternatives are needed because the manuals are in English and some questions are in Spanish, and because a word can be inflected: the number is the same but the wording is not. answerable=false means the manuals genuinely do not cover it and the only correct response is a refusal. held_out=true marks the questions reserved for measuring: they are never used to choose a threshold or any other setting, because a number tuned on a question has already seen it, and the score it then reports is not a prediction of anything.",
+  "description": "Evaluation set for retrieval and answers. expected_source is the manual that contains the answer; expected_location_contains is a fragment of the page or heading path it should come from; expected_answer_contains is the datum the answer itself has to state, one entry per fact, each entry listing the spellings that count as that fact (the answer must match one spelling of every entry). Alternatives are needed because the manuals are in English and some questions are in Spanish, and because a word can be inflected: the number is the same but the wording is not. answerable=false means the manuals genuinely do not cover it and the only correct response is a refusal. held_out=true marks the questions reserved for measuring: they are never used to choose a threshold or any other setting, because a number tuned on a question has already seen it, and the score it then reports is not a prediction of anything. A reserved question becomes a tuning question once its result has been looked at, which is why the set grows rather than being rewritten: the six measured in the first answer run were moved, not deleted.",
   "questions": [
     {
       "id": "chuck-cleaning",
@@ -145,7 +145,7 @@
           "10 hour"
         ]
       ],
-      "held_out": true
+      "held_out": false
     },
     {
       "id": "drill-clutch-hardwood",
@@ -157,7 +157,7 @@
       "expected_answer_contains": [
         "12"
       ],
-      "held_out": true
+      "held_out": false
     },
     {
       "id": "grinder-aluminium",
@@ -181,7 +181,7 @@
           "pores"
         ]
       ],
-      "held_out": true
+      "held_out": false
     },
     {
       "id": "wrench-final-torque-es",
@@ -203,7 +203,7 @@
           "llave de torque"
         ]
       ],
-      "held_out": true
+      "held_out": false
     },
     {
       "id": "grinder-spindle-thread-es",
@@ -221,12 +221,115 @@
           "zurda"
         ]
       ],
-      "held_out": true
+      "held_out": false
     },
     {
       "id": "unanswerable-serial-es",
       "language": "es",
       "question": "¿Dónde está el número de serie del esmeril y cómo lo registro para la garantía?",
+      "answerable": false,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "held_out": false
+    },
+    {
+      "id": "drill-bit-clicks",
+      "language": "en",
+      "question": "How many ratchet clicks should I hear when tightening a bit?",
+      "answerable": true,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Operation",
+      "expected_answer_contains": [
+        [
+          "three",
+          "3"
+        ]
+      ],
+      "held_out": true
+    },
+    {
+      "id": "grinder-guards-es",
+      "language": "es",
+      "question": "¿Cada cuántas horas hay que aspirar el interior de las guardas del esmeril?",
+      "answerable": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        "50"
+      ],
+      "held_out": true
+    },
+    {
+      "id": "wrench-12v-pack",
+      "language": "en",
+      "question": "Can I run the impact wrench on a 12 V DX series battery?",
+      "answerable": true,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 1",
+      "expected_answer_contains": [
+        [
+          "no",
+          "not",
+          "never"
+        ],
+        [
+          "12 v",
+          "12v"
+        ]
+      ],
+      "held_out": true
+    },
+    {
+      "id": "drill-charge-time-es",
+      "language": "es",
+      "question": "¿Cuánto tarda en cargarse la batería de 2.0 Ah del taladro?",
+      "answerable": true,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Specifications",
+      "expected_answer_contains": [
+        "35"
+      ],
+      "held_out": true
+    },
+    {
+      "id": "grinder-wheel-bore",
+      "language": "en",
+      "question": "What bore do the wheels on the bench grinder have?",
+      "answerable": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Specifications",
+      "expected_answer_contains": [
+        "12.7"
+      ],
+      "held_out": true
+    },
+    {
+      "id": "wrench-ring-check-es",
+      "language": "es",
+      "question": "¿Cada cuántas horas se debe inspeccionar el anillo de fricción?",
+      "answerable": true,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 3",
+      "expected_answer_contains": [
+        "25"
+      ],
+      "held_out": true
+    },
+    {
+      "id": "unanswerable-drill-noise",
+      "language": "en",
+      "question": "What is the noise level in dB of the cordless drill?",
+      "answerable": false,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "held_out": true
+    },
+    {
+      "id": "unanswerable-charger-watts-es",
+      "language": "es",
+      "question": "¿Cuántos vatios consume el cargador FC-40 del taladro?",
       "answerable": false,
       "expected_source": null,
       "expected_location_contains": null,

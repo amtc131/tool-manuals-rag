@@ -43,8 +43,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from tool_manuals_rag.errors import AppError, TruncatedAnswerError
-from tool_manuals_rag.language import Language, detect_language
+from tool_manuals_rag.errors import (
+    AppError,
+    InvalidRequestError,
+    TruncatedAnswerError,
+    WrongLanguageError,
+)
+from tool_manuals_rag.language import Language, written_in
 from tool_manuals_rag.rag.evaluation import EvalQuestion
 from tool_manuals_rag.services.chat_service import Answer, ChatService
 
@@ -89,6 +94,11 @@ class AnswerResult:
     #: and calling it a wrong datum would blame the model for a cap set too
     #: low. It is still a call that was billed.
     truncated: bool = False
+    #: The model answered in the wrong language twice and the service gave
+    #: up. Counted as a language failure, not as a lost call: the call
+    #: worked, the answer was unusable, and that is what the language
+    #: measure exists to catch.
+    wrong_language: bool = False
 
     @property
     def text(self) -> str:
@@ -105,6 +115,16 @@ class AnswerResult:
         if self.answer is None:
             return False
         return self.refused is not self.question.answerable
+
+    @property
+    def refusal_reason(self) -> str | None:
+        """Why it was refused: the floor, the model, or the citations.
+
+        The three used to be indistinguishable from outside, because they
+        all produce the same sentence. Which one it was decides where to
+        look: retrieval, the prompt, or the model's bookkeeping.
+        """
+        return self.answer.refusal_reason if self.answer else None
 
     @property
     def missing_facts(self) -> list[tuple[str, ...]]:
@@ -158,8 +178,14 @@ class AnswerResult:
 
     @property
     def answered_in(self) -> Language | None:
-        """The language the answer is written in, as the app detects it."""
-        return detect_language(self.text) if self.answer else None
+        """The language the answer is written in, as the app reads it.
+
+        written_in, not detect_language: the second one falls back to
+        English, which is right for deciding how to reply to a question and
+        wrong for reporting what came back. An answer in Arabic is not an
+        answer in English.
+        """
+        return written_in(self.text) if self.answer else None
 
     @property
     def language_correct(self) -> bool | None:
@@ -168,6 +194,8 @@ class AnswerResult:
         None when nothing usable came back: an empty string detects as
         English, which would count a lost call as a correct English answer.
         """
+        if self.wrong_language:
+            return False
         if self.answer is None:
             return None
         return self.answered_in == self.question.language
@@ -190,6 +218,8 @@ class AnswerResult:
             return None
         if self.truncated:
             return f"truncated: {self.error}"
+        if self.wrong_language:
+            return f"wrong language twice: {self.error}"
         if self.error is not None:
             return f"the call failed: {self.error}"
 
@@ -282,6 +312,15 @@ class AnswerReport:
         return sum(1 for r in self.results if r.truncated)
 
     @property
+    def wrong_language(self) -> int:
+        """Questions the model answered twice in the wrong language."""
+        return sum(1 for r in self.results if r.wrong_language)
+
+    def refused_because(self, reason: str) -> int:
+        """Refusals with this reason."""
+        return sum(1 for r in self.results if r.refusal_reason == reason)
+
+    @property
     def language_correct(self) -> int:
         """Answers, refusals included, written in the question's language."""
         return sum(1 for r in self.results if r.language_correct)
@@ -319,6 +358,15 @@ async def run_answer_report(
     for question in questions:
         try:
             answer = await service.answer(question.question)
+        except WrongLanguageError as exc:
+            results.append(
+                AnswerResult(
+                    question=question,
+                    answer=None,
+                    error=exc.message,
+                    wrong_language=True,
+                )
+            )
         except TruncatedAnswerError as exc:
             # Before the general case: a cut-off answer is not a failed
             # call, it is a billed call whose budget ran out.
@@ -352,6 +400,8 @@ def _result_as_dict(result: AnswerResult) -> dict[str, object]:
         "expected_answer_contains": [list(fact) for fact in question.required_facts],
         "passed": result.passed,
         "truncated": result.truncated,
+        "wrong_language": result.wrong_language,
+        "refusal_reason": result.refusal_reason,
         "fact_correct": result.fact_correct,
         "citation_correct": result.citation_correct,
         "refused": result.refused,
@@ -395,6 +445,10 @@ def answers_as_json(
         "wrongly_refused": report.wrongly_refused,
         "language_correct": report.language_correct,
         "truncated": report.truncated,
+        "wrong_language": report.wrong_language,
+        "refused_no_excerpts": report.refused_because("no_excerpts"),
+        "refused_model_declined": report.refused_because("model_declined"),
+        "refused_invalid_citation": report.refused_because("invalid_citation"),
         "scored": len(report.scored),
         "model_calls": report.model_calls,
         "results": [_result_as_dict(result) for result in report.results],
@@ -419,7 +473,8 @@ def answers_as_markdown(
         f"- embeddings: `{embedding_model}`",
         f"- relevance floor: {min_score}",
         f"- questions: {len(report.results)}, passed: {report.passed_count}",
-        f"- truncated: {report.truncated}",
+        f"- truncated: {report.truncated}, "
+        f"wrong language twice: {report.wrong_language}",
         f"- model calls (lower bound): {report.model_calls}",
         "",
     ]
@@ -433,7 +488,8 @@ def answers_as_markdown(
             "",
             f"- language: {question.language}, answered in: "
             f"{result.answered_in or '-'}",
-            f"- answerable: {question.answerable}, refused: {result.refused}",
+            f"- answerable: {question.answerable}, refused: {result.refused}"
+            + (f" ({result.refusal_reason})" if result.refusal_reason else ""),
             f"- fact: {_verdict(result.fact_correct)}, "
             f"citation: {_verdict(result.citation_correct)}, "
             f"refusal: {_verdict(result.refusal_correct)}, "
@@ -471,6 +527,94 @@ def _verdict(value: bool | None) -> str:
     if value is None:
         return "n/a"
     return "ok" if value else "FAIL"
+
+
+@dataclass(frozen=True, slots=True)
+class Stability:
+    """The same questions answered more than once, lined up by id.
+
+    Exists because one run of an evaluation against a model is not a
+    measurement. The same prompt, 920 tokens of it, was answered correctly
+    twice and refused once in this project, which means a difference of one
+    question between two runs says nothing at all. A question that passes
+    3/3 and one that passes 2/3 are different results even though a single
+    run shows both as a pass.
+    """
+
+    reports: list[dict[str, object]]
+    order: list[str]
+
+    @classmethod
+    def from_files(cls, paths: Sequence[Path]) -> "Stability":
+        """Load the runs, refusing to compare runs of different things."""
+        if len(paths) < 2:
+            raise InvalidRequestError("Give at least two reports to compare.")
+        reports = [load_answers(path) for path in paths]
+
+        for field_name in ("chat_model", "min_score"):
+            values = {str(report[field_name]) for report in reports}
+            if len(values) > 1:
+                raise InvalidRequestError(
+                    f"The runs do not share the same {field_name}: "
+                    f"{sorted(values)}. Repeat runs have to differ in "
+                    f"nothing but the run."
+                )
+
+        by_id = [{str(r["id"]): r for r in _rows(report)} for report in reports]
+        shared = [
+            question_id
+            for question_id in by_id[0]
+            if all(question_id in run for run in by_id[1:])
+        ]
+        if not shared:
+            raise InvalidRequestError(
+                "The runs have no question in common."
+            )
+        return cls(reports=reports, order=shared)
+
+    @property
+    def run_count(self) -> int:
+        return len(self.reports)
+
+    def verdicts(self, question_id: str) -> list[bool]:
+        """Whether each run passed this question, in run order."""
+        return [
+            bool({str(r["id"]): r for r in _rows(report)}[question_id]["passed"])
+            for report in self.reports
+        ]
+
+    def passes(self, question_id: str) -> int:
+        return sum(self.verdicts(question_id))
+
+    @property
+    def always(self) -> list[str]:
+        """Questions every run passed."""
+        return [q for q in self.order if self.passes(q) == self.run_count]
+
+    @property
+    def never(self) -> list[str]:
+        """Questions no run passed."""
+        return [q for q in self.order if self.passes(q) == 0]
+
+    @property
+    def unstable(self) -> list[str]:
+        """Questions that passed in some runs and failed in others.
+
+        The number that matters: anything here is a question whose single-run
+        result was luck, in either direction.
+        """
+        return [
+            q
+            for q in self.order
+            if 0 < self.passes(q) < self.run_count
+        ]
+
+
+def _rows(report: dict[str, object]) -> list[dict[str, object]]:
+    """The per-question rows of a saved report."""
+    results = report["results"]
+    assert isinstance(results, list)
+    return [row for row in results if isinstance(row, dict)]
 
 
 def load_answers(path: Path) -> dict[str, object]:

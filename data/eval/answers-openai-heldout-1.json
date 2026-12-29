@@ -1,0 +1,283 @@
+{
+  "chat_model": "gpt-5.6-luna",
+  "embedding_model": "text-embedding-3-small@256",
+  "min_score": 0.36,
+  "questions": 8,
+  "passed": 7,
+  "answerable": 6,
+  "unanswerable": 2,
+  "facts_correct": 5,
+  "citations_correct": 5,
+  "refusals_correct": 2,
+  "wrongly_refused": 1,
+  "language_correct": 8,
+  "truncated": 0,
+  "wrong_language": 0,
+  "refused_no_excerpts": 1,
+  "refused_model_declined": 2,
+  "refused_invalid_citation": 0,
+  "scored": 8,
+  "model_calls": 5,
+  "results": [
+    {
+      "id": "drill-bit-clicks",
+      "language": "en",
+      "question": "How many ratchet clicks should I hear when tightening a bit?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Operation",
+      "expected_answer_contains": [
+        [
+          "three",
+          "3"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "Three ratchet clicks. [1]",
+      "citations": [
+        {
+          "source": "cordless-drill-vx200.md",
+          "location": "Northwind VX-200 Cordless Drill > Operation"
+        }
+      ]
+    },
+    {
+      "id": "grinder-guards-es",
+      "language": "es",
+      "question": "¿Cada cuántas horas hay que aspirar el interior de las guardas del esmeril?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        [
+          "50"
+        ]
+      ],
+      "passed": false,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": "no_excerpts",
+      "fact_correct": false,
+      "citation_correct": false,
+      "refused": true,
+      "refusal_correct": false,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [
+        [
+          "50"
+        ]
+      ],
+      "failure": "refused a question the manuals do answer",
+      "error": null,
+      "answer": "No encontré eso en los manuales que tengo, así que no voy a adivinar. Prueba a reformular la pregunta, o comprueba si el manual correspondiente está en el índice.",
+      "citations": []
+    },
+    {
+      "id": "wrench-12v-pack",
+      "language": "en",
+      "question": "Can I run the impact wrench on a 12 V DX series battery?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 1",
+      "expected_answer_contains": [
+        [
+          "no",
+          "not",
+          "never"
+        ],
+        [
+          "12 v",
+          "12v"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No. The IW-450 takes Haldane PowerCore 18 V packs and does not accept the 12 V packs used by the DX series. [1]",
+      "citations": [
+        {
+          "source": "impact-wrench-iw450.pdf",
+          "location": "page 1"
+        }
+      ]
+    },
+    {
+      "id": "drill-charge-time-es",
+      "language": "es",
+      "question": "¿Cuánto tarda en cargarse la batería de 2.0 Ah del taladro?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Specifications",
+      "expected_answer_contains": [
+        [
+          "35"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "La batería de 2.0 Ah tarda 35 minutos en cargarse con el cargador FC-40. [1]",
+      "citations": [
+        {
+          "source": "cordless-drill-vx200.md",
+          "location": "Northwind VX-200 Cordless Drill > Specifications"
+        }
+      ]
+    },
+    {
+      "id": "grinder-wheel-bore",
+      "language": "en",
+      "question": "What bore do the wheels on the bench grinder have?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Specifications",
+      "expected_answer_contains": [
+        [
+          "12.7"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "The wheels have a 12.7 mm bore. [2]",
+      "citations": [
+        {
+          "source": "bench-grinder-bg150.md",
+          "location": "Haldane BG-150 Bench Grinder > Specifications"
+        }
+      ]
+    },
+    {
+      "id": "wrench-ring-check-es",
+      "language": "es",
+      "question": "¿Cada cuántas horas se debe inspeccionar el anillo de fricción?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 3",
+      "expected_answer_contains": [
+        [
+          "25"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "Cada 25 horas de uso. [1]",
+      "citations": [
+        {
+          "source": "impact-wrench-iw450.pdf",
+          "location": "page 3"
+        }
+      ]
+    },
+    {
+      "id": "unanswerable-drill-noise",
+      "language": "en",
+      "question": "What is the noise level in dB of the cordless drill?",
+      "answerable": false,
+      "held_out": true,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": "model_declined",
+      "fact_correct": null,
+      "citation_correct": null,
+      "refused": true,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "I could not find that in the manuals I have, so I will not guess. Try rephrasing the question, or check whether the manual covering it has been ingested.",
+      "citations": []
+    },
+    {
+      "id": "unanswerable-charger-watts-es",
+      "language": "es",
+      "question": "¿Cuántos vatios consume el cargador FC-40 del taladro?",
+      "answerable": false,
+      "held_out": true,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": "model_declined",
+      "fact_correct": null,
+      "citation_correct": null,
+      "refused": true,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No encontré eso en los manuales que tengo, así que no voy a adivinar. Prueba a reformular la pregunta, o comprueba si el manual correspondiente está en el índice.",
+      "citations": []
+    }
+  ]
+}

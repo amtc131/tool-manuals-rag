@@ -82,6 +82,7 @@ class OpenAIChatModel:
         timeout_seconds: float,
         max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
         reasoning_effort: ReasoningEffort = None,
+        temperature: float | None = None,
     ) -> None:
         self._client = AsyncOpenAI(
             api_key=api_key,
@@ -92,6 +93,7 @@ class OpenAIChatModel:
         self._model = model
         self._max_output_tokens = max_output_tokens
         self._reasoning_effort: ReasoningEffort = reasoning_effort
+        self._temperature = temperature
 
     @property
     def model_id(self) -> str:
@@ -109,6 +111,12 @@ class OpenAIChatModel:
                 # not reason rejects the parameter, and the default for one
                 # that does is not this adapter's to choose.
                 reasoning_effort=self._reasoning_effort or omit,
+                # Also omitted rather than sent as null when unset: some
+                # reasoning models reject a sampling field outright with a
+                # 400 rather than ignoring it.
+                temperature=(
+                    omit if self._temperature is None else self._temperature
+                ),
             )
         except RETRYABLE as exc:
             raise TransientModelError(f"chat call failed: {exc}") from exc

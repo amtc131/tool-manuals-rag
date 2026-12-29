@@ -225,58 +225,34 @@ async def test_the_report_runs_against_a_real_retriever() -> None:
 # -- the question set shipped with the project ---------------------------
 
 
+# The rest of what the question file has to satisfy - that every named
+# manual and section exists, that every expected datum is really in that
+# section, that the two sets are disjoint and that each holds both
+# languages and an unanswerable question - is in tests/test_question_set.py,
+# which checks the questions against the manuals themselves.
+#
+# Nothing here asserts a total. The set grows: a reserved question becomes
+# a tuning question once its result has been seen, and new reserved ones
+# are written to replace it. A test pinned to 16 questions fails on the
+# next honest addition, which teaches people to edit the test.
+
+
 def test_the_question_set_parses() -> None:
+    """Pydantic validates it, so a malformed file fails here and not
+    halfway through a paid run."""
     questions = load_questions(QUESTIONS_FILE)
 
-    assert len(questions) == 16
+    assert len(questions) >= 16
+    assert load_questions(QUESTIONS_FILE, held_out=False)
+    assert load_questions(QUESTIONS_FILE, held_out=True)
 
 
 def test_the_tuning_set_has_the_required_mix() -> None:
     """Spanish questions, unanswerable ones, and the named example."""
     questions = load_questions(QUESTIONS_FILE, held_out=False)
 
-    assert len(questions) == 10
     assert sum(1 for q in questions if q.language == "es") >= 3
-    assert sum(1 for q in questions if not q.answerable) == 2
+    assert sum(1 for q in questions if not q.answerable) >= 2
     assert any(
         q.question == "how often should I clean the chuck" for q in questions
     )
-
-
-def test_the_held_out_set_is_reserved_and_mixed() -> None:
-    """Six questions in both languages, including one unanswerable."""
-    questions = load_questions(QUESTIONS_FILE, held_out=True)
-
-    assert len(questions) == 6
-    assert all(q.held_out for q in questions)
-    assert sum(1 for q in questions if q.language == "es") == 3
-    assert sum(1 for q in questions if q.language == "en") == 3
-    assert sum(1 for q in questions if not q.answerable) == 1
-
-
-def test_the_two_sets_do_not_overlap() -> None:
-    """A question used for tuning cannot also be used for measuring."""
-    tuning = {q.id for q in load_questions(QUESTIONS_FILE, held_out=False)}
-    held_out = {q.id for q in load_questions(QUESTIONS_FILE, held_out=True)}
-
-    assert tuning & held_out == set()
-    assert len(tuning | held_out) == 16
-
-
-def test_every_question_id_is_unique() -> None:
-    """Ids label the rows of every comparison, so a duplicate would merge
-    two questions into one line and hide a result."""
-    ids = [q.id for q in load_questions(QUESTIONS_FILE)]
-
-    assert len(ids) == len(set(ids))
-
-
-def test_every_answerable_question_names_a_manual_that_exists() -> None:
-    """A typo in expected_source would quietly fail every run."""
-    manuals = {path.name for path in Path("data/manuals").iterdir()}
-
-    for question in load_questions(QUESTIONS_FILE):
-        if question.answerable:
-            assert question.expected_source in manuals, question.id
-        else:
-            assert question.expected_source is None, question.id

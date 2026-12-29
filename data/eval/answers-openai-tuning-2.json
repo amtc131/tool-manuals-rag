@@ -1,0 +1,581 @@
+{
+  "chat_model": "gpt-5.6-luna",
+  "embedding_model": "text-embedding-3-small@256",
+  "min_score": 0.36,
+  "questions": 16,
+  "passed": 15,
+  "answerable": 13,
+  "unanswerable": 3,
+  "facts_correct": 12,
+  "citations_correct": 12,
+  "refusals_correct": 3,
+  "wrongly_refused": 1,
+  "language_correct": 16,
+  "truncated": 0,
+  "wrong_language": 0,
+  "refused_no_excerpts": 2,
+  "refused_model_declined": 2,
+  "refused_invalid_citation": 0,
+  "scored": 16,
+  "model_calls": 12,
+  "results": [
+    {
+      "id": "chuck-cleaning",
+      "language": "en",
+      "question": "how often should I clean the chuck",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        [
+          "50 hours"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "Clean the chuck jaws every 50 hours of use. [1]",
+      "citations": [
+        {
+          "source": "cordless-drill-vx200.md",
+          "location": "Northwind VX-200 Cordless Drill > Maintenance"
+        }
+      ]
+    },
+    {
+      "id": "thermal-shutdown",
+      "language": "en",
+      "question": "The drill stops under load but the battery gauge still shows three bars. What is wrong?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Troubleshooting",
+      "expected_answer_contains": [
+        [
+          "thermal"
+        ],
+        [
+          "20 minutes",
+          "20 min"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "It is experiencing thermal shutdown, not a flat battery. Let the tool rest for 20 minutes with the battery removed, then clear the vents before using it again. [1]",
+      "citations": [
+        {
+          "source": "cordless-drill-vx200.md",
+          "location": "Northwind VX-200 Cordless Drill > Troubleshooting"
+        }
+      ]
+    },
+    {
+      "id": "grinder-tool-rest",
+      "language": "en",
+      "question": "What is the maximum gap between the tool rest and the grinding wheel?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Safety",
+      "expected_answer_contains": [
+        [
+          "2 mm",
+          "2mm"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "The maximum gap is 2 mm. [1]",
+      "citations": [
+        {
+          "source": "bench-grinder-bg150.md",
+          "location": "Haldane BG-150 Bench Grinder > Safety"
+        }
+      ]
+    },
+    {
+      "id": "impact-sockets",
+      "language": "en",
+      "question": "Can I use chrome hand sockets with the impact wrench?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 2",
+      "expected_answer_contains": [
+        [
+          "impact sockets",
+          "impact socket"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No. Use impact sockets only; chrome hand sockets can shatter under impact and throw fragments. [1]",
+      "citations": [
+        {
+          "source": "impact-wrench-iw450.pdf",
+          "location": "page 2"
+        }
+      ]
+    },
+    {
+      "id": "anvil-grease-es",
+      "language": "es",
+      "question": "¿Cada cuántas horas hay que engrasar el yunque de la llave de impacto?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 3",
+      "expected_answer_contains": [
+        [
+          "100"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "Hay que engrasar el yunque cada 100 horas de uso. [1]",
+      "citations": [
+        {
+          "source": "impact-wrench-iw450.pdf",
+          "location": "page 3"
+        }
+      ]
+    },
+    {
+      "id": "battery-cold-es",
+      "language": "es",
+      "question": "¿A qué temperatura no debo cargar la batería del taladro?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Battery safety",
+      "expected_answer_contains": [
+        [
+          "0"
+        ],
+        [
+          "40"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No debes cargar la batería por debajo de 0 °C ni por encima de 40 °C. [2]",
+      "citations": [
+        {
+          "source": "cordless-drill-vx200.md",
+          "location": "Northwind VX-200 Cordless Drill > Safety > Battery safety"
+        }
+      ]
+    },
+    {
+      "id": "wheel-replace-es",
+      "language": "es",
+      "question": "¿Cuándo debo reemplazar la muela del esmeril de banco?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        [
+          "110"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "Debes reemplazar la muela cuando su diámetro se haya desgastado por debajo de 110 mm. [2]",
+      "citations": [
+        {
+          "source": "bench-grinder-bg150.md",
+          "location": "Haldane BG-150 Bench Grinder > Maintenance"
+        }
+      ]
+    },
+    {
+      "id": "drill-as-mixer",
+      "language": "en",
+      "question": "Can I use the cordless drill to mix plaster?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Safety",
+      "expected_answer_contains": [
+        [
+          "no",
+          "not",
+          "never"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No. The VX-200 should not be used as a mixer for cement or plaster because the sustained load can overheat the motor windings. [1]",
+      "citations": [
+        {
+          "source": "cordless-drill-vx200.md",
+          "location": "Northwind VX-200 Cordless Drill > Safety"
+        }
+      ]
+    },
+    {
+      "id": "unanswerable-warranty",
+      "language": "en",
+      "question": "How long is the warranty on the cordless drill and how do I claim it?",
+      "answerable": false,
+      "held_out": false,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": "model_declined",
+      "fact_correct": null,
+      "citation_correct": null,
+      "refused": true,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "I could not find that in the manuals I have, so I will not guess. Try rephrasing the question, or check whether the manual covering it has been ingested.",
+      "citations": []
+    },
+    {
+      "id": "unanswerable-price-es",
+      "language": "es",
+      "question": "¿Cuánto cuesta un repuesto del portabrocas y dónde lo compro?",
+      "answerable": false,
+      "held_out": false,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": "no_excerpts",
+      "fact_correct": null,
+      "citation_correct": null,
+      "refused": true,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No encontré eso en los manuales que tengo, así que no voy a adivinar. Prueba a reformular la pregunta, o comprueba si el manual correspondiente está en el índice.",
+      "citations": []
+    },
+    {
+      "id": "grinder-wheel-dressing",
+      "language": "en",
+      "question": "How often do the grinder wheels need dressing?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        [
+          "10 hours",
+          "10 hour"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "Dress both wheels every 10 hours of use, or sooner if the wheel face glazes. [1] Also dress them when the face is no longer square or when sparks climb instead of falling away. [3]",
+      "citations": [
+        {
+          "source": "bench-grinder-bg150.md",
+          "location": "Haldane BG-150 Bench Grinder > Maintenance"
+        },
+        {
+          "source": "bench-grinder-bg150.md",
+          "location": "Haldane BG-150 Bench Grinder > Operation"
+        }
+      ]
+    },
+    {
+      "id": "drill-clutch-hardwood",
+      "language": "en",
+      "question": "What clutch setting should I start with for hardwood?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Operation",
+      "expected_answer_contains": [
+        [
+          "12"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "Start with clutch setting 12 for hardwood, then adjust until the clutch slips just as the screw head sits flush. [1]",
+      "citations": [
+        {
+          "source": "cordless-drill-vx200.md",
+          "location": "Northwind VX-200 Cordless Drill > Operation"
+        }
+      ]
+    },
+    {
+      "id": "grinder-aluminium",
+      "language": "en",
+      "question": "Is it safe to grind aluminium on the grey wheel?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Safety",
+      "expected_answer_contains": [
+        [
+          "no",
+          "not",
+          "never"
+        ],
+        [
+          "glaze",
+          "glazes",
+          "glazing",
+          "burst",
+          "bursts",
+          "pores"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No. Aluminium must not be ground on the grey wheel because it loads the pores, causes glazing, and can generate enough heat to burst the wheel. [1]",
+      "citations": [
+        {
+          "source": "bench-grinder-bg150.md",
+          "location": "Haldane BG-150 Bench Grinder > Safety"
+        }
+      ]
+    },
+    {
+      "id": "wrench-final-torque-es",
+      "language": "es",
+      "question": "¿Puedo usar la llave de impacto para fijar el par final de un perno?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 2",
+      "expected_answer_contains": [
+        [
+          "no",
+          "not",
+          "never"
+        ],
+        [
+          "dinamométrica",
+          "torquímetro",
+          "torque wrench",
+          "llave de torque"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": null,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No. La IW-450 no puede mantener una especificación de par; úsala para apretar el perno y establece el par final con una llave dinamométrica calibrada. [1]",
+      "citations": [
+        {
+          "source": "impact-wrench-iw450.pdf",
+          "location": "page 2"
+        }
+      ]
+    },
+    {
+      "id": "grinder-spindle-thread-es",
+      "language": "es",
+      "question": "¿Qué tipo de rosca tiene la tuerca del husillo derecho del esmeril?",
+      "answerable": true,
+      "held_out": false,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        [
+          "izquierda",
+          "izquierdo",
+          "left-hand",
+          "left hand",
+          "zurda"
+        ]
+      ],
+      "passed": false,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": "model_declined",
+      "fact_correct": false,
+      "citation_correct": false,
+      "refused": true,
+      "refusal_correct": false,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [
+        [
+          "izquierda",
+          "izquierdo",
+          "left-hand",
+          "left hand",
+          "zurda"
+        ]
+      ],
+      "failure": "refused a question the manuals do answer",
+      "error": null,
+      "answer": "No encontré eso en los manuales que tengo, así que no voy a adivinar. Prueba a reformular la pregunta, o comprueba si el manual correspondiente está en el índice.",
+      "citations": []
+    },
+    {
+      "id": "unanswerable-serial-es",
+      "language": "es",
+      "question": "¿Dónde está el número de serie del esmeril y cómo lo registro para la garantía?",
+      "answerable": false,
+      "held_out": false,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "passed": true,
+      "truncated": false,
+      "wrong_language": false,
+      "refusal_reason": "no_excerpts",
+      "fact_correct": null,
+      "citation_correct": null,
+      "refused": true,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No encontré eso en los manuales que tengo, así que no voy a adivinar. Prueba a reformular la pregunta, o comprueba si el manual correspondiente está en el índice.",
+      "citations": []
+    }
+  ]
+}

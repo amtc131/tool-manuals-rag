@@ -39,6 +39,7 @@ from tool_manuals_rag.config import Settings, get_settings
 from tool_manuals_rag.errors import AppError, InvalidRequestError
 from tool_manuals_rag.rag.answer_evaluation import (
     AnswerReport,
+    Stability,
     answers_as_json,
     answers_as_markdown,
     load_answers,
@@ -184,6 +185,14 @@ def _parser() -> argparse.ArgumentParser:
     compare_answers_command.add_argument("left", type=Path, help="Baseline report.")
     compare_answers_command.add_argument("right", type=Path, help="Report to compare.")
 
+    stability_command = commands.add_parser(
+        "stability",
+        help="How often each question passed across repeated answer runs.",
+    )
+    stability_command.add_argument(
+        "reports", type=Path, nargs="+", help="Two or more answer reports."
+    )
+
     commands.add_parser(
         "models", parents=[common], help="List the models the API key can reach."
     )
@@ -252,6 +261,8 @@ def main(argv: list[str] | None = None) -> int:
             return _compare(args.left, args.right)
         if args.command == "compare-answers":
             return _compare_answers(args.left, args.right)
+        if args.command == "stability":
+            return _stability(args.reports)
         if args.command == "models":
             return asyncio.run(_models(settings))
     except AppError as exc:
@@ -532,12 +543,16 @@ async def _eval_answers(
     print(f"passed            : {report.passed_count}/{len(report.results)}")
     print(f"model calls (min) : {report.model_calls}")
     print(f"truncated         : {report.truncated}")
+    print(f"wrong language x2 : {report.wrong_language}")
     print()
     print(f"answerable        : {answerable} questions")
     print(f"  right datum     : {report.facts_correct}/{answerable}")
     print(f"  right citation  : {report.citations_correct}/{answerable}")
     print(f"  wrongly refused : {report.wrongly_refused}/{answerable}")
     print(f"unanswerable      : {report.refusals_correct}/{unanswerable} refused")
+    print("refusals by reason:")
+    for reason in ("no_excerpts", "model_declined", "invalid_citation"):
+        print(f"  {reason:<16}: {report.refused_because(reason)}")
     print(
         f"language          : {report.language_correct}/{len(report.scored)} "
         f"answered in the language of the question"
@@ -699,6 +714,38 @@ def _compare_answers(left_path: Path, right_path: Path) -> int:
     if only_in_one:
         print(f"only in one report          : {only_in_one}")
     return 0
+
+
+def _stability(paths: list[Path]) -> int:
+    """How often each question passed across repeated runs.
+
+    Reads saved reports, so it costs nothing: the runs were already paid
+    for. Exit code 1 when any question is unstable, because an unstable
+    question means the other numbers carry an error bar nobody measured.
+    """
+    stability = Stability.from_files(paths)
+    first = stability.reports[0]
+
+    print(f"runs       : {stability.run_count}")
+    print(f"chat model : {first['chat_model']}")
+    print(f"floor      : {first['min_score']}")
+    print()
+    print(f"  {'id':<30} {'lang':<5} {'passed':>8}  per run")
+    for question_id in stability.order:
+        rows = {str(r["id"]): r for r in _results_of(first)}
+        verdicts = stability.verdicts(question_id)
+        marks = " ".join("ok" if passed else "--" for passed in verdicts)
+        held = "*" if rows[question_id].get("held_out") else " "
+        print(
+            f"{held} {question_id:<30} {str(rows[question_id]['language']):<5} "
+            f"{sum(verdicts):>3}/{stability.run_count:<4} {marks}"
+        )
+
+    print("\n  * = held out (never used for tuning)")
+    print(f"\nalways passed : {len(stability.always)}")
+    print(f"never passed  : {len(stability.never)} {stability.never}")
+    print(f"unstable      : {len(stability.unstable)} {stability.unstable}")
+    return 0 if not stability.unstable else 1
 
 
 def _results_of(report: dict[str, object]) -> list[dict[str, object]]:

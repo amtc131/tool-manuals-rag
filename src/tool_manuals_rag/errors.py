@@ -67,6 +67,19 @@ class TruncatedAnswerError(AppError):
     code = "truncated_answer"
 
 
+class WrongLanguageError(AppError):
+    """The model answered in a language other than the one it was told to.
+
+    Raised only after a retry that showed it the mistake. Returning the
+    answer anyway would hand the reader something they may not be able to
+    read; returning a refusal would say the manuals do not cover it, which
+    is false. Neither is true, so this says what actually happened.
+    """
+
+    status_code = HTTPStatus.BAD_GATEWAY
+    code = "wrong_language"
+
+
 class ModelUnavailableError(AppError):
     """The model kept failing after every allowed attempt."""
 

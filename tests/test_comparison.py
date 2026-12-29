@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from tool_manuals_rag.cli import main
 from tool_manuals_rag.errors import InvalidRequestError
+from tool_manuals_rag.rag.answer_evaluation import Stability
 from tool_manuals_rag.rag.evaluation import Comparison
 
 
@@ -193,3 +195,87 @@ def test_the_compare_command_needs_no_index_or_backend(
     right = written("right", _report("real", [_result("q1", passed=True)]))
 
     assert main(["compare", str(left), str(right)]) == 0
+
+
+# -- repeated runs of the same set ----------------------------------------
+
+
+def _answer_report(
+    path: Path, verdicts: dict[str, bool], *, floor: float = 0.36
+) -> Path:
+    """A saved answer report where these questions passed or failed."""
+    path.write_text(
+        json.dumps(
+            {
+                "chat_model": "gpt-test",
+                "min_score": floor,
+                "results": [
+                    {
+                        "id": question_id,
+                        "language": "en",
+                        "held_out": False,
+                        "passed": passed,
+                    }
+                    for question_id, passed in verdicts.items()
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_stability_counts_how_often_each_question_passed(tmp_path: Path) -> None:
+    """One run is not a measurement: the same prompt was answered correctly
+    twice and refused once in this project."""
+    paths = [
+        _answer_report(tmp_path / "1.json", {"a": True, "b": True, "c": False}),
+        _answer_report(tmp_path / "2.json", {"a": True, "b": False, "c": False}),
+        _answer_report(tmp_path / "3.json", {"a": True, "b": True, "c": False}),
+    ]
+
+    stability = Stability.from_files(paths)
+
+    assert stability.run_count == 3
+    assert stability.passes("a") == 3
+    assert stability.passes("b") == 2
+    assert stability.passes("c") == 0
+    assert stability.always == ["a"]
+    assert stability.unstable == ["b"]
+    assert stability.never == ["c"]
+
+
+def test_runs_at_different_floors_are_refused(tmp_path: Path) -> None:
+    """Repeat runs must differ in nothing but the run, or the spread is not
+    the model's variance but the setting's effect."""
+    paths = [
+        _answer_report(tmp_path / "1.json", {"a": True}, floor=0.36),
+        _answer_report(tmp_path / "2.json", {"a": False}, floor=0.30),
+    ]
+
+    with pytest.raises(InvalidRequestError) as raised:
+        Stability.from_files(paths)
+
+    assert "min_score" in raised.value.message
+
+
+def test_a_single_run_cannot_be_called_stable(tmp_path: Path) -> None:
+    with pytest.raises(InvalidRequestError):
+        Stability.from_files([_answer_report(tmp_path / "1.json", {"a": True})])
+
+
+def test_the_stability_command_reports_the_unstable_question(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exit code 1: an unstable question means every other number in the
+    run carries an error bar nobody measured."""
+    paths = [
+        _answer_report(tmp_path / "1.json", {"a": True, "b": True}),
+        _answer_report(tmp_path / "2.json", {"a": True, "b": False}),
+    ]
+
+    exit_code = main(["stability", *[str(p) for p in paths]])
+
+    assert exit_code == 1
+    output = capsys.readouterr().out
+    assert "unstable      : 1 ['b']" in output

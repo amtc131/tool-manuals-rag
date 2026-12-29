@@ -15,9 +15,10 @@ reusable from the agent in stage 5.
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Sequence
+from typing import Literal, Sequence
 
 from tool_manuals_rag.agent.prompts import (
+    build_language_retry,
     build_messages,
     is_refusal,
     parse_citations,
@@ -28,13 +29,29 @@ from tool_manuals_rag.errors import (
     ModelTimeoutError,
     ModelUnavailableError,
     TransientModelError,
+    WrongLanguageError,
 )
-from tool_manuals_rag.language import Language, detect_language
+from tool_manuals_rag.language import Language, detect_language, written_in
 from tool_manuals_rag.rag.documents import Chunk
 from tool_manuals_rag.rag.retriever import RetrievedChunk, Retriever
 from tool_manuals_rag.services.chat_model import ChatModel, Message
 
 logger = logging.getLogger(__name__)
+
+
+#: Why an answer was refused. Three different things, which looked
+#: identical from outside because they all produce the same text:
+#:
+#: * no_excerpts      nothing cleared the relevance floor; no model call
+#: * model_declined   the model replied with the no-answer sentinel
+#: * invalid_citation the model answered but the citations did not check
+#:                    out, either because it cited nothing or because it
+#:                    cited an excerpt it was never shown
+#:
+#: Worth separating because they have different causes and different
+#: remedies: the first is retrieval, the second is the model reading the
+#: excerpts, the third is the model's bookkeeping.
+RefusalReason = Literal["no_excerpts", "model_declined", "invalid_citation"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +65,8 @@ class Answer:
     #: False when the answer is the application's refusal rather than
     #: something the model derived from the manuals.
     grounded: bool = True
+    #: Set exactly when grounded is False.
+    refusal_reason: RefusalReason | None = None
 
 
 class ChatService:
@@ -88,10 +107,72 @@ class ChatService:
             # Nothing cleared the relevance floor. Refuse without paying for
             # a model call: there would be nothing to put in the prompt.
             logger.info("Refusing %r: no excerpt was relevant enough", cleaned)
-            return Answer(text=refusal_message(language), grounded=False)
+            return Answer(
+                text=refusal_message(language),
+                grounded=False,
+                refusal_reason="no_excerpts",
+            )
 
-        raw = await self._complete_within_budget(build_messages(cleaned, retrieved))
-        return self._validate(raw, retrieved, language)
+        # One deadline for the whole exchange, taken before the first call,
+        # so that the language retry below cannot double the time budget.
+        deadline = asyncio.get_running_loop().time() + self._total_timeout_seconds
+
+        messages = build_messages(cleaned, retrieved, language)
+        raw = await self._complete_within_budget(messages, deadline)
+        answer = self._validate(raw, retrieved, language)
+
+        if self._is_wrong_language(answer, language):
+            answer = await self._retry_in(
+                language, messages, raw, retrieved, deadline
+            )
+        return answer
+
+    # -- the language of the answer -------------------------------------
+
+    @staticmethod
+    def _is_wrong_language(answer: Answer, language: Language) -> bool:
+        """Whether a real answer came back in the wrong language.
+
+        Only a grounded answer is checked. The refusal is written by this
+        application, in the language it was asked for, so checking it would
+        only ever test this code against itself.
+        """
+        return answer.grounded and written_in(answer.text) != language
+
+    async def _retry_in(
+        self,
+        language: Language,
+        messages: Sequence[Message],
+        previous: str,
+        retrieved: Sequence[RetrievedChunk],
+        deadline: float,
+    ) -> Answer:
+        """Ask once more, having shown the model its wrong-language answer.
+
+        Once, not until it works: a model that gets it wrong twice when
+        told the language outright and then told it got it wrong is not
+        going to get it right on the third try, and every attempt is paid
+        for.
+        """
+        logger.warning(
+            "Answer came back in %s, not %s; retrying once",
+            written_in(previous) or "an unreadable script",
+            language,
+        )
+        raw = await self._complete_within_budget(
+            build_language_retry(messages, previous, language), deadline
+        )
+        answer = self._validate(raw, retrieved, language)
+
+        if self._is_wrong_language(answer, language):
+            logger.error(
+                "Answer came back in the wrong language twice; giving up"
+            )
+            raise WrongLanguageError(
+                f"The model did not answer in {language} even after being "
+                f"asked again."
+            )
+        return answer
 
     # -- validating the model's answer ----------------------------------
 
@@ -112,16 +193,23 @@ class ChatService:
         citation stripped would leave the rest of the text, which was
         produced by the same confused call, looking trustworthy.
         """
-        refusal = Answer(text=refusal_message(language), grounded=False)
+
+
+        def refusal(reason: RefusalReason) -> Answer:
+            return Answer(
+                text=refusal_message(language),
+                grounded=False,
+                refusal_reason=reason,
+            )
 
         if is_refusal(raw):
             logger.info("Model reported that the excerpts do not answer it")
-            return refusal
+            return refusal("model_declined")
 
         cited = parse_citations(raw)
         if not cited:
             logger.warning("Rejecting an answer that cites nothing: %r", raw[:200])
-            return refusal
+            return refusal("invalid_citation")
 
         allowed = range(1, len(retrieved) + 1)
         invalid = sorted({number for number in cited if number not in allowed})
@@ -133,7 +221,7 @@ class ChatService:
                 len(retrieved),
                 raw[:200],
             )
-            return refusal
+            return refusal("invalid_citation")
 
         # Keep citation order, drop repeats.
         seen: dict[int, None] = {}
@@ -147,15 +235,22 @@ class ChatService:
 
     # -- calling the model ----------------------------------------------
 
-    async def _complete_within_budget(self, messages: Sequence[Message]) -> str:
+    async def _complete_within_budget(
+        self, messages: Sequence[Message], deadline: float
+    ) -> str:
         """Call the model, retrying, without ever exceeding the total budget.
 
         Two limits apply: each attempt gets at most timeout_seconds, and the
-        whole exchange gets at most total_timeout_seconds. The budget is kept
-        as an explicit monotonic deadline rather than an outer asyncio.timeout
-        wrapped around the loop: a nested timeout can have its CancelledError
-        swallowed by the inner one, which would silently drop the total cap.
-        Every wait below is clamped to whatever time is left.
+        whole exchange gets at most total_timeout_seconds. The deadline is
+        passed in, not computed here, because one question can need two
+        exchanges - the language retry - and a deadline computed per call
+        would give each of them the full budget.
+
+        It is an explicit monotonic deadline rather than an outer
+        asyncio.timeout wrapped around the loop: a nested timeout can have
+        its CancelledError swallowed by the inner one, which would silently
+        drop the total cap. Every wait below is clamped to whatever time is
+        left.
 
         Retries cover only what is worth retrying: a timeout or a
         TransientModelError. Any other exception propagates on the first
@@ -163,7 +258,6 @@ class ChatService:
         time and money.
         """
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._total_timeout_seconds
 
         out_of_time = False
         last_detail = ""
