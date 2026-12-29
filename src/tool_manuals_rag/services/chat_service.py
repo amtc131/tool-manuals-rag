@@ -28,6 +28,7 @@ class ChatService:
         model: ChatModel,
         *,
         timeout_seconds: float,
+        total_timeout_seconds: float,
         max_attempts: int,
         retry_backoff_seconds: float,
     ) -> None:
@@ -38,6 +39,7 @@ class ChatService:
         """
         self._model = model
         self._timeout_seconds = timeout_seconds
+        self._total_timeout_seconds = total_timeout_seconds
         self._max_attempts = max_attempts
         self._retry_backoff_seconds = retry_backoff_seconds
 
@@ -48,27 +50,48 @@ class ChatService:
             raise InvalidRequestError("The question must not be empty.")
 
         messages = [Message(role="user", content=cleaned)]
-        return await self._complete_with_retries(messages)
+        return await self._complete_within_budget(messages)
 
-    async def _complete_with_retries(self, messages: Sequence[Message]) -> str:
-        """Call the model, retrying only failures that are worth retrying.
+    async def _complete_within_budget(self, messages: Sequence[Message]) -> str:
+        """Call the model, retrying, without ever exceeding the total budget.
 
-        A timeout or a TransientModelError is retried up to max_attempts.
-        Any other exception propagates immediately: retrying a malformed
-        request or a bug only burns time and money.
+        Two limits apply: each attempt gets at most timeout_seconds, and the
+        whole exchange gets at most total_timeout_seconds. The budget is kept
+        as an explicit monotonic deadline rather than an outer asyncio.timeout
+        wrapped around the loop: a nested timeout can have its CancelledError
+        swallowed by the inner one, which would silently drop the total cap.
+        Every wait below is clamped to whatever time is left.
+
+        Retries cover only what is worth retrying: a timeout or a
+        TransientModelError. Any other exception propagates on the first
+        attempt, because retrying a malformed request or a bug only burns
+        time and money.
         """
-        timed_out = False
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._total_timeout_seconds
+
+        out_of_time = False
         last_detail = ""
 
         for attempt in range(1, self._max_attempts + 1):
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                out_of_time = True
+                last_detail = (
+                    f"total budget of {self._total_timeout_seconds}s exhausted "
+                    f"before attempt {attempt}"
+                )
+                break
+
+            attempt_timeout = min(self._timeout_seconds, remaining)
             try:
-                async with asyncio.timeout(self._timeout_seconds):
+                async with asyncio.timeout(attempt_timeout):
                     return await self._model.complete(messages)
             except TimeoutError:
-                timed_out = True
-                last_detail = f"timed out after {self._timeout_seconds}s"
+                out_of_time = True
+                last_detail = f"attempt timed out after {attempt_timeout:.3f}s"
             except TransientModelError as exc:
-                timed_out = False
+                out_of_time = False
                 last_detail = str(exc)
 
             logger.warning(
@@ -77,9 +100,16 @@ class ChatService:
                 self._max_attempts,
                 last_detail,
             )
-            if attempt < self._max_attempts:
-                await asyncio.sleep(self._retry_backoff_seconds * attempt)
 
-        if timed_out:
+            if attempt < self._max_attempts:
+                backoff = self._retry_backoff_seconds * attempt
+                if backoff >= deadline - loop.time():
+                    out_of_time = True
+                    last_detail = "no time left to back off and retry"
+                    break
+                await asyncio.sleep(backoff)
+
+        logger.warning("Giving up on the model call: %s", last_detail)
+        if out_of_time:
             raise ModelTimeoutError("The model did not answer in time.")
         raise ModelUnavailableError("The model is temporarily unavailable.")

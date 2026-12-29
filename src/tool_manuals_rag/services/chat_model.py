@@ -28,10 +28,17 @@ class Message:
 class ChatModel(Protocol):
     """Anything able to turn a list of messages into an answer."""
 
-    async def complete(self, messages: Sequence[Message]) -> str:
+    async def complete(self, messages: Sequence[Message], /) -> str:
         """Return the model's answer.
 
         Implementations raise TransientModelError for failures that may
         succeed on a retry, and let anything else propagate untouched.
+
+        The parameter is positional-only (note the `/`). mypy does not
+        report an implementation that renames it, so without this an
+        implementation using a different name would look compatible and
+        would then break any caller that passed the argument by keyword.
+        Positional-only makes the name irrelevant by contract instead of
+        relying on the checker to catch the mismatch.
         """
         ...

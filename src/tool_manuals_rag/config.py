@@ -29,9 +29,17 @@ class Settings(BaseSettings):
 
     # Chat model call budget. Named llm_* rather than model_* because
     # pydantic reserves the "model_" prefix for its own attributes.
+    # Per attempt.
     llm_timeout_seconds: float = Field(default=20.0, gt=0)
+    # For the whole exchange, retries and backoff included. This is the
+    # number that bounds how long a client waits.
+    llm_total_timeout_seconds: float = Field(default=45.0, gt=0)
     llm_max_attempts: int = Field(default=3, ge=1, le=5)
     llm_retry_backoff_seconds: float = Field(default=0.5, ge=0)
+
+    # Hard cap on the request body, enforced before FastAPI parses it.
+    # A field's max_length only applies once the body is already in memory.
+    max_request_body_bytes: int = Field(default=64 * 1024, gt=0)
 
 
 @lru_cache

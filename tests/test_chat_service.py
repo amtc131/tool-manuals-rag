@@ -7,6 +7,7 @@ from tool_manuals_rag.errors import (
     ModelTimeoutError,
     ModelUnavailableError,
 )
+from tool_manuals_rag.services.chat_model import ChatModel
 from tool_manuals_rag.services.chat_service import ChatService
 from tests.fakes import (
     BrokenChatModel,
@@ -16,15 +17,22 @@ from tests.fakes import (
 )
 
 
-def build_service(model: object, **overrides: float | int) -> ChatService:
+def build_service(model: ChatModel, **overrides: float) -> ChatService:
     """A service with a zero backoff, so retry tests do not sleep."""
-    options: dict[str, float | int] = {
+    options: dict[str, float] = {
         "timeout_seconds": 5.0,
+        "total_timeout_seconds": 30.0,
         "max_attempts": 3,
         "retry_backoff_seconds": 0.0,
     }
     options.update(overrides)
-    return ChatService(model=model, **options)  # type: ignore[arg-type]
+    return ChatService(
+        model=model,
+        timeout_seconds=options["timeout_seconds"],
+        total_timeout_seconds=options["total_timeout_seconds"],
+        max_attempts=int(options["max_attempts"]),
+        retry_backoff_seconds=options["retry_backoff_seconds"],
+    )
 
 
 @pytest.mark.anyio
@@ -105,3 +113,58 @@ async def test_a_non_retryable_error_is_not_retried() -> None:
         await build_service(model, max_attempts=3).answer("Which wrench?")
 
     assert model.call_count == 1
+
+
+@pytest.mark.anyio
+async def test_the_total_budget_caps_the_number_of_attempts() -> None:
+    """A tight total budget stops retrying well before max_attempts.
+
+    The budget (0.05s) is far below one attempt's own timeout (1.0s), so the
+    first attempt consumes it entirely and there is no second call. No
+    timing margin is involved: the model sleeps for 10s either way.
+    """
+    model = SlowChatModel(delay_seconds=10.0)
+
+    with pytest.raises(ModelTimeoutError):
+        await build_service(
+            model,
+            timeout_seconds=1.0,
+            total_timeout_seconds=0.05,
+            max_attempts=5,
+        ).answer("Which wrench?")
+
+    assert model.call_count == 1  # not 5
+
+
+@pytest.mark.anyio
+async def test_it_does_not_sleep_past_the_deadline() -> None:
+    """A backoff longer than the remaining budget ends the exchange.
+
+    The model fails instantly with a transient error, so the outcome is
+    decided by the backoff: 10s of it does not fit in a 0.5s budget. The
+    result is a timeout, because what ran out is time, not the model.
+    """
+    model = FlakyChatModel(failures=99)
+
+    with pytest.raises(ModelTimeoutError):
+        await build_service(
+            model,
+            total_timeout_seconds=0.5,
+            retry_backoff_seconds=10.0,
+            max_attempts=3,
+        ).answer("Which wrench?")
+
+    assert model.call_count == 1
+
+
+@pytest.mark.anyio
+async def test_a_generous_budget_does_not_interfere_with_retries() -> None:
+    """The total cap must not shorten a normal, successful retry."""
+    model = FlakyChatModel(failures=2, answer="recovered")
+
+    answer = await build_service(
+        model, total_timeout_seconds=30.0, max_attempts=3
+    ).answer("Which wrench?")
+
+    assert answer == "recovered"
+    assert model.call_count == 3

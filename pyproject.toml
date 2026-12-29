@@ -20,8 +20,17 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "httpx2>=2.18.4",
+    "mypy>=2.5.0",
     "pytest>=9.2.0",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.13"
+files = ["src", "tests"]
+strict = true
+# A Protocol is only worth having if the checker enforces it, so the
+# settings that would let an untyped function slip through stay on.
+warn_unreachable = true
