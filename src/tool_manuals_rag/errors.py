@@ -1,0 +1,37 @@
+"""Domain errors raised by this application.
+
+This module imports no web framework on purpose: the services layer raises
+these without knowing that HTTP exists. Translating them into status codes
+and into the JSON envelope is the job of error_handlers.py.
+
+`status_code` is kept here, as a plain stdlib HTTPStatus, so that adding an
+error does not mean editing a mapping table in a second file. It is the one
+HTTP-flavoured detail the domain carries; nothing else leaks in.
+"""
+
+from http import HTTPStatus
+
+
+class AppError(Exception):
+    """Base class for errors this application raises on purpose."""
+
+    status_code: int = HTTPStatus.INTERNAL_SERVER_ERROR
+    code: str = "internal_error"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class NotFoundError(AppError):
+    """A requested resource does not exist."""
+
+    status_code = HTTPStatus.NOT_FOUND
+    code = "not_found"
+
+
+class InvalidRequestError(AppError):
+    """The request is well-formed but not acceptable for this domain."""
+
+    status_code = HTTPStatus.BAD_REQUEST
+    code = "invalid_request"
