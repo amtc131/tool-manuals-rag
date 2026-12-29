@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -51,6 +52,27 @@ class Settings(BaseSettings):
     # Length of every embedding vector. Must match the embedding model;
     # the index manifest records both and refuses a mismatch.
     embedding_dimensions: int = Field(default=256, gt=0)
+
+    # Which embedding model to use. The index lives in a subdirectory named
+    # after it, so the fake and the real one never share a directory and
+    # switching back does not mean re-ingesting.
+    embedding_backend: Literal["fake", "openai"] = "fake"
+
+    # Retrieval. min_score is a cosine floor and has to be tuned per
+    # embedding model: the two backends do not put relevant matches in the
+    # same range, which is another reason their indexes are kept apart.
+    retrieval_limit: int = Field(default=4, gt=0, le=20)
+    retrieval_min_score: float = Field(default=0.15, ge=-1.0, le=1.0)
+
+    # Only used when embedding_backend is "openai".
+    #
+    # There is no default chat model on purpose. Model names change, the
+    # pricing aggregators disagree about which ones currently exist, and a
+    # wrong one is a 404 at the worst moment. Set it explicitly, after
+    # checking which models the key can reach:
+    #     python -m tool_manuals_rag.cli models
+    openai_chat_model: str | None = None
+    openai_embedding_model: str = "text-embedding-3-small"
 
     # Hard cap on the request body, enforced before FastAPI parses it.
     # A field's max_length only applies once the body is already in memory.

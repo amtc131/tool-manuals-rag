@@ -19,3 +19,7 @@ wheels/
 
 # Generated artifacts (vector index)
 data/index/
+
+# Generated evaluation reports. The README quotes the numbers that matter;
+# the files themselves go stale on every reingest.
+data/eval/report*.json

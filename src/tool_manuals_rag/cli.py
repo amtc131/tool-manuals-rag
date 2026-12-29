@@ -1,13 +1,19 @@
-"""Command line for building and inspecting the manual index.
+"""Command line for building, inspecting and evaluating the manual index.
 
-Ingestion is a command, not an endpoint. It reads files from disk and, once
-a real embedding model is wired in, spends money per call; exposing that
-over HTTP without authentication would let anyone fill the index and run up
-the bill.
+Ingestion is a command, not an endpoint. It reads files from disk and, with
+a real embedding model, spends money per call; exposing that over HTTP
+without authentication would let anyone fill the index and run up the bill.
 
     uv run python -m tool_manuals_rag.cli ingest
     uv run python -m tool_manuals_rag.cli inspect --limit 3
     uv run python -m tool_manuals_rag.cli search "how often do I clean the chuck"
+    uv run python -m tool_manuals_rag.cli ask "how often do I clean the chuck"
+    uv run python -m tool_manuals_rag.cli eval-retrieval
+    uv run python -m tool_manuals_rag.cli eval-retrieval --set held-out
+    uv run python -m tool_manuals_rag.cli models
+
+Nothing here imports FastAPI: the builders come from composition.py, which
+the web application uses too.
 """
 
 import argparse
@@ -16,29 +22,35 @@ import logging
 import sys
 from pathlib import Path
 
+from tool_manuals_rag.composition import (
+    build_chat_model,
+    build_embeddings,
+    index_dir_for,
+    require_api_key,
+)
 from tool_manuals_rag.config import Settings, get_settings
-from tool_manuals_rag.errors import AppError
+from tool_manuals_rag.errors import AppError, InvalidRequestError
 from tool_manuals_rag.rag.documents import Chunk
-from tool_manuals_rag.rag.embeddings import Embeddings, FakeEmbeddings
+from tool_manuals_rag.rag.evaluation import (
+    RetrievalReport,
+    load_questions,
+    report_as_json,
+    run_retrieval_report,
+)
 from tool_manuals_rag.rag.index import VectorIndex
+from tool_manuals_rag.rag.retriever import Retriever
+from tool_manuals_rag.services.chat_service import ChatService
 from tool_manuals_rag.services.ingestion_service import IngestionService
 
 logger = logging.getLogger(__name__)
 
-
-def build_embeddings(settings: Settings) -> Embeddings:
-    """Pick the embedding model the commands run on.
-
-    Stage 3 has only the fake. The real adapter plugs in here, and the index
-    manifest records which one built it, so the two can never be mixed.
-    """
-    return FakeEmbeddings(dimensions=settings.embedding_dimensions)
+DEFAULT_QUESTIONS = Path("data/eval/questions.json")
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m tool_manuals_rag.cli",
-        description="Build and inspect the tool manual index.",
+        description="Build, inspect and evaluate the tool manual index.",
     )
 
     # Shared options live on a parent parser rather than on the top-level
@@ -49,13 +61,23 @@ def _parser() -> argparse.ArgumentParser:
         "--manuals", type=Path, default=None, help="Directory holding the manuals."
     )
     common.add_argument(
-        "--index", type=Path, default=None, help="Directory holding the index."
+        "--index",
+        type=Path,
+        default=None,
+        help="Index directory. Defaults to INDEX_DIR/<backend>.",
+    )
+    common.add_argument(
+        "--embeddings",
+        choices=("fake", "openai"),
+        default=None,
+        help="Embedding backend. Each one has its own index directory.",
     )
     common.add_argument(
         "--log-level", default=None, help="DEBUG, INFO, WARNING, ERROR."
     )
 
     commands = parser.add_subparsers(dest="command", required=True)
+
     ingest_command = commands.add_parser(
         "ingest", parents=[common], help="Build or update the index."
     )
@@ -79,10 +101,39 @@ def _parser() -> argparse.ArgumentParser:
     )
 
     search_command = commands.add_parser(
-        "search", parents=[common], help="Search the index."
+        "search", parents=[common], help="Search the index, without a model."
     )
     search_command.add_argument("query")
     search_command.add_argument("--limit", type=int, default=3)
+
+    ask_command = commands.add_parser(
+        "ask", parents=[common], help="Ask a question, end to end."
+    )
+    ask_command.add_argument("question")
+
+    eval_command = commands.add_parser(
+        "eval-retrieval",
+        parents=[common],
+        help="Score retrieval against the question set.",
+    )
+    eval_command.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
+    eval_command.add_argument(
+        "--set",
+        choices=("tuning", "held-out", "all"),
+        default="tuning",
+        help=(
+            "Which questions to run. Defaults to the tuning set: the held-out "
+            "questions are reserved for measuring and must not be used to "
+            "choose a threshold."
+        ),
+    )
+    eval_command.add_argument(
+        "--json-out", type=Path, default=None, help="Also write the full report here."
+    )
+
+    commands.add_parser(
+        "models", parents=[common], help="List the models the API key can reach."
+    )
 
     return parser
 
@@ -91,6 +142,8 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point. Returns the process exit code."""
     args = _parser().parse_args(argv)
     settings = get_settings()
+    if args.embeddings:
+        settings = settings.model_copy(update={"embedding_backend": args.embeddings})
 
     logging.basicConfig(
         level=(args.log_level or settings.log_level).upper(),
@@ -98,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     manuals_dir = args.manuals or settings.manuals_dir
-    index_dir = args.index or settings.index_dir
+    index_dir = args.index or index_dir_for(settings)
 
     try:
         if args.command == "ingest":
@@ -115,6 +168,20 @@ def main(argv: list[str] | None = None) -> int:
             return _inspect(settings, index_dir, args.limit, args.source)
         if args.command == "search":
             return asyncio.run(_search(settings, index_dir, args.query, args.limit))
+        if args.command == "ask":
+            return asyncio.run(_ask(settings, index_dir, args.question))
+        if args.command == "eval-retrieval":
+            return asyncio.run(
+                _eval_retrieval(
+                    settings,
+                    index_dir,
+                    args.questions,
+                    args.json_out,
+                    question_set=args.set,
+                )
+            )
+        if args.command == "models":
+            return asyncio.run(_models(settings))
     except AppError as exc:
         # A domain error is an expected outcome here, not a crash: report it
         # on stderr and exit non-zero so a script can react.
@@ -161,20 +228,28 @@ async def _ingest(
     return 0
 
 
-def _open_index(settings: Settings, index_dir: Path) -> tuple[VectorIndex, Embeddings]:
+def _open_index(settings: Settings, index_dir: Path) -> VectorIndex:
     embeddings = build_embeddings(settings)
-    index = VectorIndex.load(
+    return VectorIndex.load(
         index_dir,
         embedding_model=embeddings.model_id,
         dimensions=embeddings.dimensions,
     )
-    return index, embeddings
+
+
+def _retriever_at(settings: Settings, index_dir: Path) -> Retriever:
+    return Retriever(
+        _open_index(settings, index_dir),
+        build_embeddings(settings),
+        limit=settings.retrieval_limit,
+        min_score=settings.retrieval_min_score,
+    )
 
 
 def _inspect(
     settings: Settings, index_dir: Path, limit: int, source: str | None
 ) -> int:
-    index, _ = _open_index(settings, index_dir)
+    index = _open_index(settings, index_dir)
 
     print(f"Embedding model: {index.embedding_model}")
     print(f"Sources: {', '.join(index.sources) or '-'}")
@@ -192,21 +267,151 @@ def _inspect(
     return 0
 
 
-async def _search(
-    settings: Settings, index_dir: Path, query: str, limit: int
-) -> int:
-    index, embeddings = _open_index(settings, index_dir)
-    vector = await embeddings.embed_query(query)
+async def _search(settings: Settings, index_dir: Path, query: str, limit: int) -> int:
+    retriever = _retriever_at(settings, index_dir)
+    results = await retriever.retrieve(query)
 
-    results = index.search(vector, limit=limit)
+    print(f"Query: {query!r}")
+    print(f"Relevance floor: {retriever.min_score}\n")
     if not results:
-        print("No results.")
+        print("Nothing cleared the floor.")
         return 0
 
-    print(f"Query: {query!r}\n")
-    for chunk, score in results:
-        print(f"score {score:.4f}")
-        _print_chunk(chunk)
+    for item in results[:limit]:
+        print(f"score {item.score:.4f}")
+        _print_chunk(item.chunk)
+    return 0
+
+
+async def _ask(settings: Settings, index_dir: Path, question: str) -> int:
+    """The whole path: retrieve, prompt the model, validate, answer."""
+    service = ChatService(
+        model=build_chat_model(settings),
+        retriever=_retriever_at(settings, index_dir),
+        timeout_seconds=settings.llm_timeout_seconds,
+        total_timeout_seconds=settings.llm_total_timeout_seconds,
+        max_attempts=settings.llm_max_attempts,
+        retry_backoff_seconds=settings.llm_retry_backoff_seconds,
+    )
+
+    answer = await service.answer(question)
+
+    print(f"Question: {question}\n")
+    print(answer.text)
+    print()
+    print(f"grounded: {answer.grounded}")
+    for chunk in answer.citations:
+        print(f"  source: {chunk.citation}")
+    return 0
+
+
+#: --set values mapped to the held_out filter load_questions takes.
+QUESTION_SETS: dict[str, bool | None] = {
+    "tuning": False,
+    "held-out": True,
+    "all": None,
+}
+
+
+async def _eval_retrieval(
+    settings: Settings,
+    index_dir: Path,
+    questions_path: Path,
+    json_out: Path | None,
+    *,
+    question_set: str = "tuning",
+) -> int:
+    """Score retrieval only. No chat model is called, so this costs nothing
+    beyond embedding the questions themselves."""
+    retriever = _retriever_at(settings, index_dir)
+    questions = load_questions(
+        questions_path, held_out=QUESTION_SETS[question_set]
+    )
+    if not questions:
+        raise InvalidRequestError(
+            f"No questions in {questions_path} for set {question_set!r}."
+        )
+    report = await run_retrieval_report(retriever, questions)
+    embeddings = build_embeddings(settings)
+
+    print(f"Embedding model: {embeddings.model_id}")
+    print(f"Question set:    {question_set} ({len(questions)} questions)")
+    print(f"Relevance floor: {settings.retrieval_min_score}")
+    print(f"Top-k:           {settings.retrieval_limit}")
+    print()
+    answerable = len(report.answerable)
+    unanswerable = len(report.unanswerable)
+
+    print(f"passed            : {report.passed_count}/{len(report.results)}")
+    print()
+    print(f"answerable        : {answerable} questions")
+    print(
+        f"  right manual    : {report.file_hits}/{answerable} found, "
+        f"{report.file_recall_at_1:.0%} at rank 1"
+    )
+    print(
+        f"  right section   : {report.section_hits}/{answerable} found, "
+        f"{report.section_recall_at_1:.0%} at rank 1"
+    )
+    print(f"unanswerable      : {report.refusals_correct}/{unanswerable} refused")
+
+    if report.failures:
+        print(f"\nFailures ({len(report.failures)}):")
+        for result in report.failures:
+            held = " [held out]" if result.question.held_out else ""
+            print(f"\n  [{result.question.id}]{held} {result.question.question}")
+            print(f"    {result.failure}")
+    else:
+        print("\nNo failures.")
+
+    _print_per_question(report)
+
+    if json_out:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(
+            report_as_json(report, embeddings.model_id) + "\n", encoding="utf-8"
+        )
+        print(f"\nFull report written to {json_out}")
+
+    return 0 if not report.failures else 1
+
+
+def _print_per_question(report: RetrievalReport) -> None:
+    """One row per question: both ranks, side by side.
+
+    An average cannot say which question moved, and which question moved is
+    what a change to the embeddings or the floor has to be judged on.
+    """
+    print("\nPer question (rank of the right manual / of the right section):")
+    print(f"  {'id':<24} {'lang':<5} {'manual':>7} {'section':>8} {'top':>8}  result")
+    for result in report.results:
+        question = result.question
+        if question.answerable:
+            manual = str(result.file_found_at or "-")
+            section = str(result.section_found_at or "-")
+        else:
+            # Inverted: these should come back empty.
+            manual = section = "n/a"
+        top = f"{result.top_score:.4f}" if result.top_score is not None else "-"
+        mark = "pass" if result.passed else "FAIL"
+        held = " (held out)" if question.held_out else ""
+        print(
+            f"  {question.id:<24} {question.language:<5} {manual:>7} "
+            f"{section:>8} {top:>8}  {mark}{held}"
+        )
+
+
+async def _models(settings: Settings) -> int:
+    """List the models the key can reach.
+
+    Metadata only: listing models consumes no tokens and costs nothing.
+    """
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI(api_key=require_api_key(settings))
+    listing = await client.models.list()
+    for model in sorted(listing.data, key=lambda item: item.id):
+        print(model.id)
     return 0
 
 

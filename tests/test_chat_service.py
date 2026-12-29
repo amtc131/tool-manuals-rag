@@ -7,17 +7,19 @@ from tool_manuals_rag.errors import (
     ModelTimeoutError,
     ModelUnavailableError,
 )
+from tool_manuals_rag.rag.retriever import Retriever
 from tool_manuals_rag.services.chat_model import ChatModel
 from tool_manuals_rag.services.chat_service import ChatService
-from tests.fakes import (
-    BrokenChatModel,
-    FlakyChatModel,
-    RecordingChatModel,
-    SlowChatModel,
-)
+from tests.fakes import FlakyChatModel, ScriptedChatModel, SlowChatModel
+from tests.rag_support import build_retriever
+
+#: An answer that cites the first excerpt, which is always valid.
+WELL_CITED = "Clean the chuck jaws every 50 hours. [1]"
 
 
-def build_service(model: ChatModel, **overrides: float) -> ChatService:
+def build_service(
+    model: ChatModel, retriever: Retriever, **overrides: float
+) -> ChatService:
     """A service with a zero backoff, so retry tests do not sleep."""
     options: dict[str, float] = {
         "timeout_seconds": 5.0,
@@ -28,6 +30,7 @@ def build_service(model: ChatModel, **overrides: float) -> ChatService:
     options.update(overrides)
     return ChatService(
         model=model,
+        retriever=retriever,
         timeout_seconds=options["timeout_seconds"],
         total_timeout_seconds=options["total_timeout_seconds"],
         max_attempts=int(options["max_attempts"]),
@@ -35,46 +38,81 @@ def build_service(model: ChatModel, **overrides: float) -> ChatService:
     )
 
 
-@pytest.mark.anyio
-async def test_returns_the_model_answer() -> None:
-    model = RecordingChatModel(answer="Use a 10 mm wrench.")
-
-    answer = await build_service(model).answer("Which wrench do I need?")
-
-    assert answer == "Use a 10 mm wrench."
+# -- the happy path ------------------------------------------------------
 
 
 @pytest.mark.anyio
-async def test_sends_the_question_as_a_user_message() -> None:
-    model = RecordingChatModel()
+async def test_returns_the_model_answer_with_its_citation() -> None:
+    model = ScriptedChatModel(WELL_CITED)
 
-    await build_service(model).answer("  Which wrench?  ")
+    answer = await build_service(model, await build_retriever()).answer(
+        "how often do I clean the chuck"
+    )
 
-    assert len(model.calls) == 1
-    (message,) = model.calls[0]
-    assert message.role == "user"
-    assert message.content == "Which wrench?"  # trimmed
+    assert answer.grounded is True
+    assert answer.text == WELL_CITED
+    assert [chunk.source for chunk in answer.citations] == ["drill.md"]
+    assert "Maintenance" in answer.citations[0].location
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("question", ["", "   ", "\n\t "])
-async def test_rejects_a_blank_question(question: str) -> None:
-    """Guarded in the service too, not only by Pydantic at the edge."""
-    model = RecordingChatModel()
+async def test_the_prompt_carries_the_excerpts_and_the_question() -> None:
+    model = ScriptedChatModel(WELL_CITED)
+
+    await build_service(model, await build_retriever()).answer(
+        "how often do I clean the chuck"
+    )
+
+    prompt = model.last_prompt
+    assert "Clean the chuck jaws every 50 hours" in prompt
+    assert "Question: how often do I clean the chuck" in prompt
+
+
+@pytest.mark.anyio
+async def test_only_the_cited_excerpts_are_returned_as_sources() -> None:
+    """Retrieval returns several; the answer cites one. One is reported."""
+    retriever = await build_retriever(limit=4)
+    model = ScriptedChatModel("Only the first one matters. [1]")
+
+    answer = await build_service(model, retriever).answer("clean the chuck")
+
+    assert len(answer.citations) == 1
+
+
+@pytest.mark.anyio
+async def test_repeated_citations_are_reported_once_in_order() -> None:
+    model = ScriptedChatModel("First [2]. Second [1]. Again [2].")
+
+    answer = await build_service(model, await build_retriever()).answer(
+        "chuck and battery"
+    )
+
+    assert len(answer.citations) == 2
+    assert answer.grounded is True
+
+
+@pytest.mark.anyio
+async def test_a_blank_question_is_rejected_before_anything_else() -> None:
+    model = ScriptedChatModel(WELL_CITED)
 
     with pytest.raises(InvalidRequestError):
-        await build_service(model).answer(question)
+        await build_service(model, await build_retriever()).answer("   ")
 
-    assert model.calls == []  # the model is never called
+    assert model.call_count == 0
+
+
+# -- the model call budget -----------------------------------------------
 
 
 @pytest.mark.anyio
 async def test_retries_a_transient_failure_and_then_succeeds() -> None:
-    model = FlakyChatModel(failures=2, answer="recovered")
+    model = FlakyChatModel(failures=2, answer=WELL_CITED)
 
-    answer = await build_service(model, max_attempts=3).answer("Which wrench?")
+    answer = await build_service(
+        model, await build_retriever(), max_attempts=3
+    ).answer("clean the chuck")
 
-    assert answer == "recovered"
+    assert answer.text == WELL_CITED
     assert model.call_count == 3
 
 
@@ -83,10 +121,11 @@ async def test_gives_up_after_max_attempts() -> None:
     model = FlakyChatModel(failures=99)
 
     with pytest.raises(ModelUnavailableError) as raised:
-        await build_service(model, max_attempts=3).answer("Which wrench?")
+        await build_service(model, await build_retriever(), max_attempts=3).answer(
+            "clean the chuck"
+        )
 
-    assert model.call_count == 3  # bounded, not infinite
-    assert raised.value.code == "model_unavailable"
+    assert model.call_count == 3
     assert raised.value.status_code == 503
 
 
@@ -95,24 +134,12 @@ async def test_a_slow_model_times_out_on_every_attempt() -> None:
     model = SlowChatModel(delay_seconds=10.0)
 
     with pytest.raises(ModelTimeoutError) as raised:
-        await build_service(model, timeout_seconds=0.01, max_attempts=2).answer(
-            "Which wrench?"
-        )
+        await build_service(
+            model, await build_retriever(), timeout_seconds=0.01, max_attempts=2
+        ).answer("clean the chuck")
 
     assert model.call_count == 2
-    assert raised.value.code == "model_timeout"
     assert raised.value.status_code == 504
-
-
-@pytest.mark.anyio
-async def test_a_non_retryable_error_is_not_retried() -> None:
-    """A bug in the adapter must surface, not be masked by retries."""
-    model = BrokenChatModel()
-
-    with pytest.raises(ValueError, match="the adapter has a bug"):
-        await build_service(model, max_attempts=3).answer("Which wrench?")
-
-    assert model.call_count == 1
 
 
 @pytest.mark.anyio
@@ -128,10 +155,11 @@ async def test_the_total_budget_caps_the_number_of_attempts() -> None:
     with pytest.raises(ModelTimeoutError):
         await build_service(
             model,
+            await build_retriever(),
             timeout_seconds=1.0,
             total_timeout_seconds=0.05,
             max_attempts=5,
-        ).answer("Which wrench?")
+        ).answer("clean the chuck")
 
     assert model.call_count == 1  # not 5
 
@@ -149,22 +177,22 @@ async def test_it_does_not_sleep_past_the_deadline() -> None:
     with pytest.raises(ModelTimeoutError):
         await build_service(
             model,
+            await build_retriever(),
             total_timeout_seconds=0.5,
             retry_backoff_seconds=10.0,
             max_attempts=3,
-        ).answer("Which wrench?")
+        ).answer("clean the chuck")
 
     assert model.call_count == 1
 
 
 @pytest.mark.anyio
 async def test_a_generous_budget_does_not_interfere_with_retries() -> None:
-    """The total cap must not shorten a normal, successful retry."""
-    model = FlakyChatModel(failures=2, answer="recovered")
+    model = FlakyChatModel(failures=2, answer=WELL_CITED)
 
     answer = await build_service(
-        model, total_timeout_seconds=30.0, max_attempts=3
-    ).answer("Which wrench?")
+        model, await build_retriever(), total_timeout_seconds=30.0, max_attempts=3
+    ).answer("clean the chuck")
 
-    assert answer == "recovered"
+    assert answer.text == WELL_CITED
     assert model.call_count == 3

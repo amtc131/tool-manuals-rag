@@ -8,14 +8,41 @@ from tool_manuals_rag.config import Settings, get_settings
 from tests.settings_support import IsolatedSettings
 
 
+#: The variables conftest pins for the whole suite. A test about defaults
+#: has to clear them, or it would be asserting on the fixture.
+PINNED_BY_CONFTEST = ("EMBEDDING_BACKEND", "OPENAI_CHAT_MODEL", "OPENAI_API_KEY")
+
+
+def _clear_environment(monkeypatch: pytest.MonkeyPatch, *extra: str) -> None:
+    for name in PINNED_BY_CONFTEST + extra:
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_defaults_are_applied_without_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    _clear_environment(monkeypatch, "ENVIRONMENT")
 
     settings = IsolatedSettings()
 
     assert settings.app_name == "tool-manuals-rag"
     assert settings.environment == "local"
     assert settings.openai_api_key is None
+
+
+def test_the_defaults_keep_the_application_offline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The two switches that would send a request start turned off.
+
+    This is what lets the application boot, answer and be tested with no
+    credential at all. If either default changed, a fresh clone would start
+    trying to spend money.
+    """
+    _clear_environment(monkeypatch)
+
+    settings = IsolatedSettings()
+
+    assert settings.embedding_backend == "fake"
+    assert settings.openai_chat_model is None
 
 
 def test_environment_variables_override_defaults(

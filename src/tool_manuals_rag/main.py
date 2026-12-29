@@ -17,7 +17,7 @@ from fastapi import FastAPI
 
 from tool_manuals_rag.config import Settings, get_settings
 from tool_manuals_rag.controllers import chat_controller, system_controller
-from tool_manuals_rag.dependencies import build_chat_service
+from tool_manuals_rag.composition import build_services
 from tool_manuals_rag.error_handlers import register_error_handlers
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         """Build the long-lived services once, at startup."""
-        app.state.chat_service = build_chat_service(resolved)
+        app.state.services = build_services(resolved)
         logger.info("Application started in environment %r", resolved.environment)
         yield
         logger.info("Application shutting down")

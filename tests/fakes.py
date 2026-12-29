@@ -94,3 +94,31 @@ class CountingEmbeddings:
     async def embed_query(self, text: str, /) -> list[float]:
         self.query_count += 1
         return await self._inner.embed_query(text)
+
+
+class ScriptedChatModel:
+    """Returns whatever the test tells it to, and records the prompt.
+
+    This is how the citation-validation tests put a specific answer in front
+    of ChatService: a well-cited one, an uncited one, or one citing an
+    excerpt that was never shown.
+    """
+
+    def __init__(self, *answers: str) -> None:
+        if not answers:
+            raise ValueError("give at least one answer")
+        self._answers = list(answers)
+        self.prompts: list[list[Message]] = []
+        self.call_count = 0
+
+    @property
+    def last_prompt(self) -> str:
+        """Every message of the most recent call, joined."""
+        return "\n".join(message.content for message in self.prompts[-1])
+
+    async def complete(self, messages: Sequence[Message], /) -> str:
+        self.prompts.append(list(messages))
+        self.call_count += 1
+        # The last answer repeats, so a retry test does not run out.
+        index = min(self.call_count - 1, len(self._answers) - 1)
+        return self._answers[index]

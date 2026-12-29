@@ -1,0 +1,193 @@
+{
+  "description": "Evaluation set for retrieval and answers. expected_source is the manual that contains the answer; expected_location_contains is a fragment of the page or heading path it should come from. answerable=false means the manuals genuinely do not cover it and the only correct response is a refusal. held_out=true marks the questions reserved for measuring: they are never used to choose a threshold or any other setting, because a number tuned on a question has already seen it, and the score it then reports is not a prediction of anything.",
+  "questions": [
+    {
+      "id": "chuck-cleaning",
+      "language": "en",
+      "question": "how often should I clean the chuck",
+      "answerable": true,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        "50 hours"
+      ],
+      "held_out": false
+    },
+    {
+      "id": "thermal-shutdown",
+      "language": "en",
+      "question": "The drill stops under load but the battery gauge still shows three bars. What is wrong?",
+      "answerable": true,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Troubleshooting",
+      "expected_answer_contains": [
+        "thermal",
+        "20 minutes"
+      ],
+      "held_out": false
+    },
+    {
+      "id": "grinder-tool-rest",
+      "language": "en",
+      "question": "What is the maximum gap between the tool rest and the grinding wheel?",
+      "answerable": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Safety",
+      "expected_answer_contains": [
+        "2 mm"
+      ],
+      "held_out": false
+    },
+    {
+      "id": "impact-sockets",
+      "language": "en",
+      "question": "Can I use chrome hand sockets with the impact wrench?",
+      "answerable": true,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 2",
+      "expected_answer_contains": [
+        "impact sockets"
+      ],
+      "held_out": false
+    },
+    {
+      "id": "anvil-grease-es",
+      "language": "es",
+      "question": "¿Cada cuántas horas hay que engrasar el yunque de la llave de impacto?",
+      "answerable": true,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 3",
+      "expected_answer_contains": [
+        "100"
+      ],
+      "held_out": false
+    },
+    {
+      "id": "battery-cold-es",
+      "language": "es",
+      "question": "¿A qué temperatura no debo cargar la batería del taladro?",
+      "answerable": true,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Battery safety",
+      "expected_answer_contains": [
+        "0",
+        "40"
+      ],
+      "held_out": false
+    },
+    {
+      "id": "wheel-replace-es",
+      "language": "es",
+      "question": "¿Cuándo debo reemplazar la muela del esmeril de banco?",
+      "answerable": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        "110"
+      ],
+      "held_out": false
+    },
+    {
+      "id": "drill-as-mixer",
+      "language": "en",
+      "question": "Can I use the cordless drill to mix plaster?",
+      "answerable": true,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Safety",
+      "expected_answer_contains": [
+        "not"
+      ],
+      "held_out": false
+    },
+    {
+      "id": "unanswerable-warranty",
+      "language": "en",
+      "question": "How long is the warranty on the cordless drill and how do I claim it?",
+      "answerable": false,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "held_out": false
+    },
+    {
+      "id": "unanswerable-price-es",
+      "language": "es",
+      "question": "¿Cuánto cuesta un repuesto del portabrocas y dónde lo compro?",
+      "answerable": false,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "held_out": false
+    },
+    {
+      "id": "grinder-wheel-dressing",
+      "language": "en",
+      "question": "How often do the grinder wheels need dressing?",
+      "answerable": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        "10 hours"
+      ],
+      "held_out": true
+    },
+    {
+      "id": "drill-clutch-hardwood",
+      "language": "en",
+      "question": "What clutch setting should I start with for hardwood?",
+      "answerable": true,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Operation",
+      "expected_answer_contains": [
+        "12"
+      ],
+      "held_out": true
+    },
+    {
+      "id": "grinder-aluminium",
+      "language": "en",
+      "question": "Is it safe to grind aluminium on the grey wheel?",
+      "answerable": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Safety",
+      "expected_answer_contains": [
+        "glaze"
+      ],
+      "held_out": true
+    },
+    {
+      "id": "wrench-final-torque-es",
+      "language": "es",
+      "question": "¿Puedo usar la llave de impacto para fijar el par final de un perno?",
+      "answerable": true,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 2",
+      "expected_answer_contains": [
+        "torque wrench"
+      ],
+      "held_out": true
+    },
+    {
+      "id": "grinder-spindle-thread-es",
+      "language": "es",
+      "question": "¿Qué tipo de rosca tiene la tuerca del husillo derecho del esmeril?",
+      "answerable": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        "left-hand"
+      ],
+      "held_out": true
+    },
+    {
+      "id": "unanswerable-serial-es",
+      "language": "es",
+      "question": "¿Dónde está el número de serie del esmeril y cómo lo registro para la garantía?",
+      "answerable": false,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "held_out": true
+    }
+  ]
+}

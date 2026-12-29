@@ -12,8 +12,10 @@ dependencies = [
     "fastapi>=0.170.3",
     "langchain-text-splitters>=1.2.0",
     "numpy>=2.6.0",
+    "openai>=3.76.1",
     "pydantic-settings>=2.16.4",
     "pypdf>=7.4.2",
+    "tiktoken>=0.14.0",
     "uvicorn>=0.58.0",
 ]
 

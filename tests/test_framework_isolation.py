@@ -19,6 +19,13 @@ FRAMEWORK_FREE_MODULES = [
     "tool_manuals_rag.services.chat_service",
     "tool_manuals_rag.services.fake_chat_model",
     "tool_manuals_rag.services.ingestion_service",
+    "tool_manuals_rag.language",
+    "tool_manuals_rag.agent.prompts",
+    "tool_manuals_rag.rag.retriever",
+    "tool_manuals_rag.rag.evaluation",
+    # Where every fake-versus-real choice is made. The CLI builds the same
+    # services as the web application, so this must not need a web server.
+    "tool_manuals_rag.composition",
     "tool_manuals_rag.rag.documents",
     "tool_manuals_rag.rag.loaders",
     "tool_manuals_rag.rag.chunking",
