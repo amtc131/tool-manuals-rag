@@ -143,8 +143,3 @@ son comparables ([por qué](docs/arquitectura.md#un-índice-por-backend)).
   archivo de preguntas no anticipó se lee como respuesta mala.
 
 La lista completa: [límites conocidos](docs/arquitectura.md#límites-conocidos).
-
-## Nota
-
-Este proyecto se desarrolló con asistencia de IA (Claude Code). El diseño, las
-decisiones y la revisión son míos.
