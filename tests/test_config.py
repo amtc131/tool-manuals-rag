@@ -86,3 +86,43 @@ def test_a_dotenv_file_is_read_but_isolated_settings_ignore_it(
 
     assert Settings().environment == "from-dotenv"
     assert IsolatedSettings().environment == "local"
+
+
+def test_each_backend_has_its_own_measured_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One shared number cannot be right for both.
+
+    The two models put relevant matches in different score ranges, which is
+    the same reason their indexes are kept in separate directories.
+    """
+    _clear_environment(monkeypatch)
+
+    fake = IsolatedSettings(embedding_backend="fake")
+    real = IsolatedSettings(embedding_backend="openai")
+
+    assert fake.min_score == 0.15
+    assert real.min_score == 0.36
+    assert fake.min_score != real.min_score
+
+
+def test_an_explicit_floor_overrides_the_backend_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Needed to sweep the threshold without editing the code."""
+    _clear_environment(monkeypatch)
+    monkeypatch.setenv("RETRIEVAL_MIN_SCORE", "0.5")
+
+    assert IsolatedSettings(embedding_backend="openai").min_score == 0.5
+    assert IsolatedSettings(embedding_backend="fake").min_score == 0.5
+
+
+def test_a_floor_of_zero_is_honoured_and_not_treated_as_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """0.0 is falsy; resolving it with `or` would silently ignore it and
+    quietly restore the default in the middle of a measurement."""
+    _clear_environment(monkeypatch)
+    monkeypatch.setenv("RETRIEVAL_MIN_SCORE", "0.0")
+
+    assert IsolatedSettings(embedding_backend="openai").min_score == 0.0

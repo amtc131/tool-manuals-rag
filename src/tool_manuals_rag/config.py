@@ -2,10 +2,29 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+#: Relevance floor per embedding backend, each chosen by measurement on the
+#: ten tuning questions and never on the six held-out ones.
+#:
+#: openai (text-embedding-3-small@256): the scores of answer-bearing chunks
+#: and of unanswerable questions overlap by 0.0485, so no floor separates
+#: them. The only gap that helps is (0.3512, 0.3704], between the highest
+#: unanswerable question and the lowest chunk that holds an answer; 0.36 is
+#: its midpoint. The margin either side is about 0.01, which is thin: a new
+#: manual can move it.
+#:
+#: fake (hashing bag-of-words): no floor separates anything, because the
+#: score measures word overlap rather than relevance. 0.15 is kept because
+#: it costs nothing and drops the obviously unrelated.
+DEFAULT_MIN_SCORE: Final[dict[str, float]] = {
+    "fake": 0.15,
+    "openai": 0.36,
+}
 
 
 class Settings(BaseSettings):
@@ -58,11 +77,20 @@ class Settings(BaseSettings):
     # switching back does not mean re-ingesting.
     embedding_backend: Literal["fake", "openai"] = "fake"
 
-    # Retrieval. min_score is a cosine floor and has to be tuned per
-    # embedding model: the two backends do not put relevant matches in the
-    # same range, which is another reason their indexes are kept apart.
+    # Retrieval. The floor is a cosine score and is tuned per embedding
+    # model: the two backends do not put relevant matches in the same
+    # range, which is the same reason their indexes are kept apart.
+    # Left unset it resolves to DEFAULT_MIN_SCORE for the backend in use;
+    # set RETRIEVAL_MIN_SCORE to override it for both.
     retrieval_limit: int = Field(default=4, gt=0, le=20)
-    retrieval_min_score: float = Field(default=0.15, ge=-1.0, le=1.0)
+    retrieval_min_score: float | None = Field(default=None, ge=-1.0, le=1.0)
+
+    @property
+    def min_score(self) -> float:
+        """The relevance floor actually in force."""
+        if self.retrieval_min_score is not None:
+            return self.retrieval_min_score
+        return DEFAULT_MIN_SCORE[self.embedding_backend]
 
     # Only used when embedding_backend is "openai".
     #

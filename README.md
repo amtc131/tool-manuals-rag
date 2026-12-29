@@ -30,7 +30,7 @@ LangGraph.
   promedio.
 - Adaptadores de OpenAI para chat y embeddings, con backends de embeddings
   intercambiables y directorios de índice separados.
-- 250 tests y mypy en modo estricto. El conjunto no puede salir a la red: hay
+- 261 tests y mypy en modo estricto. El conjunto no puede salir a la red: hay
   un guardia de sockets que lo impide y un test que lo comprueba.
 
 Todavía **no** existen: agente con LangGraph, memoria por `thread_id`,
@@ -469,38 +469,158 @@ otro falla. Para OpenAI el `model_id` incluye las dimensiones
 (`text-embedding-3-small@256`): el mismo modelo con otro número de dimensiones
 produce vectores que tampoco son comparables.
 
-### Estado de la comparación: bloqueada, y por qué
+### Resultado: falsos contra reales
 
-La comparación con embeddings reales **no se pudo ejecutar**. La clave
-disponible alcanza solo dos modelos de chat, y ningún modelo de embeddings:
+Los dos backends, pregunta por pregunta. `manual` y `sect` son la posición en
+que llegó el manual correcto y la sección que contiene la respuesta;
+`n/a` marca las preguntas sin respuesta, donde lo correcto es no devolver nada.
 
-```
-$ python -m tool_manuals_rag.cli models
-gpt-5.6-luna
-gpt-5.6-terra
-
-$ python -m tool_manuals_rag.cli ingest --embeddings openai
-error: OpenAI refused the request with HTTP 403 for model
-'text-embedding-3-small': ... does not have access to model
-'text-embedding-3-small' Check which models this key can reach with:
-python -m tool_manuals_rag.cli models
+```powershell
+uv run python -m tool_manuals_rag.cli compare `
+  data/eval/report-fake-tuning.json data/eval/report-openai-tuning.json
 ```
 
-Lo comprobé también con `text-embedding-3-large` y `text-embedding-ada-002`:
-los tres devuelven 403. No es un problema de configuración de este proyecto, es
-que el proyecto de OpenAI no tiene habilitado ningún modelo de embeddings.
+**Conjunto de ajuste (10), falso a 0.15 contra real a 0.36:**
 
-La ingesta falló sin dejar nada a medias: `data/index/openai/` no llegó a
-crearse, y el índice falso quedó intacto. Un 403 no consume tokens, así que el
-intento no costó nada.
+| id | idioma | manual | sect | falso | manual | sect | real | |
+|---|---|---:|---:|---|---:|---:|---|---|
+| chuck-cleaning | en | 1 | 2 | pasa | 1 | 1 | pasa | |
+| thermal-shutdown | en | 1 | 1 | pasa | 1 | 1 | pasa | |
+| grinder-tool-rest | en | 1 | 1 | pasa | 1 | 1 | pasa | |
+| impact-sockets | en | 1 | 1 | pasa | 1 | 1 | pasa | |
+| anvil-grease-es | es | – | – | **falla** | 1 | 1 | pasa | arreglada |
+| battery-cold-es | es | – | – | **falla** | 1 | 2 | pasa | arreglada |
+| wheel-replace-es | es | – | – | **falla** | 1 | 2 | pasa | arreglada |
+| drill-as-mixer | en | 1 | 4 | pasa | 1 | 1 | pasa | |
+| unanswerable-warranty | en | n/a | n/a | **falla** | n/a | n/a | **falla** | |
+| unanswerable-price-es | es | n/a | n/a | pasa | n/a | n/a | pasa | |
 
-**Para desbloquearlo** hace falta habilitar un modelo de embeddings en el
-proyecto de OpenAI (en la configuración del proyecto, no en el código). Después,
-`ingest --embeddings openai` y `eval-retrieval --embeddings openai` funcionan sin
-cambiar una línea.
+6/10 → **9/10**. Manual en posición 1: 62 % → **100 %**. Sección en posición 1:
+38 % → **75 %**. Tres arregladas, ninguna rota.
 
-Mientras tanto, cualquier cifra sobre embeddings reales en este README sería
-inventada, así que no hay ninguna.
+**Conjunto reservado (6), medido una sola vez y sin ajustar nada después:**
+
+| id | idioma | manual | sect | falso | manual | sect | real | |
+|---|---|---:|---:|---|---:|---:|---|---|
+| grinder-wheel-dressing | en | 1 | 3 | pasa | 1 | 1 | pasa | |
+| drill-clutch-hardwood | en | 1 | 1 | pasa | 1 | 1 | pasa | |
+| grinder-aluminium | en | 1 | 1 | pasa | 1 | 1 | pasa | |
+| wrench-final-torque-es | es | – | – | **falla** | 1 | 1 | pasa | arreglada |
+| grinder-spindle-thread-es | es | – | – | **falla** | – | – | **falla** | |
+| unanswerable-serial-es | es | n/a | n/a | **falla** | n/a | n/a | pasa | arreglada |
+
+3/6 → **5/6**. El reservado confirma lo que mostró el de ajuste, con un
+resultado algo peor, que es lo normal: el umbral se eligió mirando el otro.
+
+Lo que cambia es el español. En total hay **5 preguntas en español con
+respuesta** (3 en el conjunto de ajuste y 2 en el reservado) y con embeddings
+reales se encuentran **4**; la que falla es `grinder-spindle-thread-es`. Las
+cuatro que se encuentran traen el manual correcto en primera posición. La
+hipótesis de la etapa anterior era que el problema era la comparación léxica;
+la medición la confirma.
+
+### Cómo se eligió el umbral 0.36
+
+Con los dos conjuntos separados, y usando **solo** las 10 de ajuste. El umbral
+tiene que dejar pasar el fragmento que contiene la respuesta y cortar lo que
+devuelven las preguntas sin respuesta. Estos son los dos números que decide:
+
+```
+  lowest score of a chunk holding an answer : 0.3704  (wheel-replace-es)
+  highest score of an unanswerable question : 0.4189  (unanswerable-warranty)
+  => they OVERLAP by 0.0485: no floor separates them
+```
+
+**Se solapan.** Ningún umbral los separa. La única ventana que ayuda es
+`(0.3512, 0.3704]`, entre la segunda pregunta sin respuesta y el fragmento con
+respuesta peor puntuado; **0.36 es su punto medio**. El margen a cada lado es de
+unos 0.01, que es poco: un manual nuevo puede moverlo.
+
+Un detalle que el barrido destapó: subir el umbral de 0.37 a 0.38 **empeora** el
+resultado aunque no parezca tocar nada. La razón es que lo que importa no es la
+puntuación del primer resultado, sino la del fragmento que contiene la
+respuesta. `wheel-replace-es` tiene su primer resultado en 0.3981 pero la
+sección correcta en posición 2, con 0.3704. El umbral corta la sección y deja
+el primer resultado, que no responde.
+
+| Umbral | pasan | rechazos correctos |
+|-------:|------:|-------------------:|
+| 0.15   | 8/10  | 0/2 |
+| 0.34   | 8/10  | 0/2 |
+| **0.36** | **9/10** | **1/2** |
+| 0.37   | 9/10  | 1/2 |
+| 0.38   | 8/10  | 1/2 |
+| 0.42   | 8/10  | 2/2 |
+| 0.45   | 7/10  | 2/2 |
+
+0.42 rechaza las dos preguntas sin respuesta, pero a cambio pierde dos con
+respuesta. Es peor en la métrica; si rechazar de más fuera preferible a
+responder de menos, sería discutible, y habría que medirlo con preguntas nuevas
+y no eligiendo entre estas dos filas.
+
+Cada backend tiene su propio umbral (`DEFAULT_MIN_SCORE` en `config.py`), por la
+misma razón que tiene su propio directorio de índice: sus puntuaciones no son
+comparables. `RETRIEVAL_MIN_SCORE` los sobrescribe a los dos, que es lo que
+permite barrer el umbral sin tocar el código.
+
+**0.36 es provisional.** Se eligió midiendo solo la recuperación, que no ve la
+segunda línea de defensa: el modelo puede negarse a responder aunque el umbral
+haya dejado pasar fragmentos que no sirven. Un umbral más bajo recupera más y
+deja que el modelo filtre; uno más alto filtra antes y nunca llega al modelo.
+Cuál conviene se decide midiendo la respuesta, no la recuperación.
+
+### Los dos fallos que quedan
+
+**`unanswerable-warranty`** — «How long is the warranty on the cordless drill
+and how do I claim it?». Falla con los dos backends. Lo que devuelve:
+
+```
+1. 0.4188  cordless-drill-vx200.md (... > Troubleshooting)
+2. 0.3890  impact-wrench-iw450.pdf (page 3)
+3. 0.3875  cordless-drill-vx200.md (... > Maintenance)
+```
+
+La pregunta **sí** es sobre el taladro; lo que no existe en ningún manual es el
+tema de la garantía. La similitud coseno mide «¿habla de lo mismo?», y la
+respuesta honesta es que sí: habla del taladro. Un umbral no puede distinguir
+«sobre el taladro, tema presente» de «sobre el taladro, tema ausente», porque
+las dos son sobre el taladro. No es un fallo de calibración; es el límite de
+rechazar por umbral.
+
+Importante: esto mide **solo la recuperación**. En la aplicación completa queda
+una segunda defensa, el centinela `NO_ANSWER`: al modelo se le muestran cuatro
+fragmentos, ninguno menciona garantías, y la instrucción es decir `NO_ANSWER`.
+Esa segunda línea no está medida, porque mediría el modelo de chat y todavía no
+se eligió ninguno.
+
+**`grinder-spindle-thread-es`** — «¿Qué tipo de rosca tiene la tuerca del
+husillo derecho del esmeril?». Falla con los dos backends. Con embeddings reales
+y **sin ningún umbral**, los cuatro más cercanos son:
+
+```
+1. 0.4299  impact-wrench-iw450.pdf (page 1)
+2. 0.3686  impact-wrench-iw450.pdf (page 2)
+3. 0.3583  impact-wrench-iw450.pdf (page 3)
+4. 0.3572  cordless-drill-vx200.md (... > Operation)
+```
+
+El manual del esmeril no aparece. No es el umbral: la sección correcta está por
+debajo de al menos cuatro fragmentos de otros manuales. Dos causas se suman:
+
+1. **Gravedad temática.** «rosca», «tuerca», «husillo» son vocabulario de
+   fijaciones, y el manual de la llave de impacto trata de eso de principio a
+   fin: par, vaso, yunque, anillo de fricción. La pregunta apunta al esmeril por
+   una sola palabra («esmeril») contra tres de fijaciones.
+2. **Dilución dentro del fragmento.** La respuesta es una sola frase («The right
+   spindle nut has a left-hand thread») dentro de un fragmento de ~900
+   caracteres que habla sobre todo de rectificar y cambiar muelas, blotters y
+   bridas. El vector del fragmento es un promedio de todo eso, y la señal de esa
+   frase queda diluida.
+
+Los remedios evidentes serían fragmentos más pequeños o un top-k mayor. **No los
+apliqué**: elegirlos mirando este fallo sería ajustar contra el conjunto
+reservado, que es exactamente lo que la reserva existe para impedir. Hay que
+validarlos con el conjunto de ajuste o con preguntas nuevas.
 
 ### Lo que el 403 sí dejó arreglado
 
@@ -706,12 +826,18 @@ comprobarlos ahí antes de confiar en una cifra, porque cambian.
 
 ## Límites conocidos
 
-- **La calidad con embeddings reales no está medida, y no por falta de
-  intento.** El adaptador se ejecutó contra la API real y recibió un 403: el
-  proyecto de OpenAI no tiene acceso a ningún modelo de embeddings. Lo que está
-  probado es el camino de error, no el camino feliz.
-- El adaptador de chat de OpenAI nunca se ha ejecutado. Sus tests cubren el
-  mapeo de errores con excepciones inyectadas, no una respuesta real.
+- **El adaptador de chat de OpenAI nunca se ha ejecutado.** Sus tests cubren el
+  mapeo de errores con excepciones inyectadas, no una respuesta real. Ninguna
+  cifra de este README mide un modelo de chat.
+- El umbral de 0.36 se eligió con 10 preguntas y 17 fragmentos. El margen a
+  cada lado es de ~0.01, y las dos distribuciones que separa se solapan: es el
+  mejor punto disponible, no un umbral robusto.
+- Rechazar por umbral no puede distinguir una pregunta sobre un tema ausente de
+  una sobre un tema presente, si las dos hablan del mismo aparato. Ver
+  `unanswerable-warranty`.
+- La evaluación mide la recuperación, no la respuesta. Que el modelo use bien
+  el fragmento correcto, y que diga `NO_ANSWER` cuando ninguno sirve, no está
+  medido: eso es la etapa 6.
 - `FakeEmbeddings` no entiende el significado de las palabras. Es una bolsa de
   palabras con signo por hashing, así que encuentra coincidencias léxicas pero
   los sinónimos le resultan ajenos, y **no cruza idiomas**: las 3 preguntas en

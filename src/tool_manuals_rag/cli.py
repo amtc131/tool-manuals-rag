@@ -10,6 +10,7 @@ without authentication would let anyone fill the index and run up the bill.
     uv run python -m tool_manuals_rag.cli ask "how often do I clean the chuck"
     uv run python -m tool_manuals_rag.cli eval-retrieval
     uv run python -m tool_manuals_rag.cli eval-retrieval --set held-out
+    uv run python -m tool_manuals_rag.cli compare left.json right.json
     uv run python -m tool_manuals_rag.cli models
 
 Nothing here imports FastAPI: the builders come from composition.py, which
@@ -32,6 +33,7 @@ from tool_manuals_rag.config import Settings, get_settings
 from tool_manuals_rag.errors import AppError, InvalidRequestError
 from tool_manuals_rag.rag.documents import Chunk
 from tool_manuals_rag.rag.evaluation import (
+    Comparison,
     RetrievalReport,
     load_questions,
     report_as_json,
@@ -131,6 +133,13 @@ def _parser() -> argparse.ArgumentParser:
         "--json-out", type=Path, default=None, help="Also write the full report here."
     )
 
+    compare_command = commands.add_parser(
+        "compare",
+        help="Put two saved eval reports side by side, question by question.",
+    )
+    compare_command.add_argument("left", type=Path, help="Baseline report.")
+    compare_command.add_argument("right", type=Path, help="Report to compare.")
+
     commands.add_parser(
         "models", parents=[common], help="List the models the API key can reach."
     )
@@ -142,16 +151,20 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point. Returns the process exit code."""
     args = _parser().parse_args(argv)
     settings = get_settings()
-    if args.embeddings:
-        settings = settings.model_copy(update={"embedding_backend": args.embeddings})
+
+    # Not every command takes the shared options: `compare` works on two
+    # saved reports and needs no index, no manuals and no backend.
+    backend = getattr(args, "embeddings", None)
+    if backend:
+        settings = settings.model_copy(update={"embedding_backend": backend})
 
     logging.basicConfig(
-        level=(args.log_level or settings.log_level).upper(),
+        level=(getattr(args, "log_level", None) or settings.log_level).upper(),
         format="%(levelname)s %(name)s - %(message)s",
     )
 
-    manuals_dir = args.manuals or settings.manuals_dir
-    index_dir = args.index or index_dir_for(settings)
+    manuals_dir = getattr(args, "manuals", None) or settings.manuals_dir
+    index_dir = getattr(args, "index", None) or index_dir_for(settings)
 
     try:
         if args.command == "ingest":
@@ -180,6 +193,8 @@ def main(argv: list[str] | None = None) -> int:
                     question_set=args.set,
                 )
             )
+        if args.command == "compare":
+            return _compare(args.left, args.right)
         if args.command == "models":
             return asyncio.run(_models(settings))
     except AppError as exc:
@@ -242,7 +257,7 @@ def _retriever_at(settings: Settings, index_dir: Path) -> Retriever:
         _open_index(settings, index_dir),
         build_embeddings(settings),
         limit=settings.retrieval_limit,
-        min_score=settings.retrieval_min_score,
+        min_score=settings.min_score,
     )
 
 
@@ -336,7 +351,7 @@ async def _eval_retrieval(
 
     print(f"Embedding model: {embeddings.model_id}")
     print(f"Question set:    {question_set} ({len(questions)} questions)")
-    print(f"Relevance floor: {settings.retrieval_min_score}")
+    print(f"Relevance floor: {settings.min_score}")
     print(f"Top-k:           {settings.retrieval_limit}")
     print()
     answerable = len(report.answerable)
@@ -399,6 +414,65 @@ def _print_per_question(report: RetrievalReport) -> None:
             f"  {question.id:<24} {question.language:<5} {manual:>7} "
             f"{section:>8} {top:>8}  {mark}{held}"
         )
+
+
+def _compare(left_path: Path, right_path: Path) -> int:
+    """Two runs of the same questions, lined up.
+
+    Reads saved reports rather than running anything, so it costs nothing
+    and works when only one of the two backends is reachable.
+    """
+    comparison = Comparison.from_files(left_path, right_path)
+
+    print(f"left : {comparison.left_model}  ({left_path})")
+    print(f"right: {comparison.right_model}  ({right_path})")
+    print()
+    header = (
+        f"  {'id':<26} {'lang':<5} | {'manual':>6} {'sect':>5} {'result':>7} "
+        f"| {'manual':>6} {'sect':>5} {'result':>7} | moved"
+    )
+    print(header)
+    print("  " + "-" * (len(header) - 2))
+
+    for question_id in comparison.order:
+        left = comparison.left[question_id]
+        right = comparison.right[question_id]
+        answerable = bool(left["answerable"])
+
+        cells = []
+        for side in (left, right):
+            if answerable:
+                manual = str(side["file_found_at"] or "-")
+                section = str(side["section_found_at"] or "-")
+            else:
+                # Inverted: the only right answer is an empty result.
+                manual = section = "n/a"
+            verdict = "pass" if side["passed"] else "FAIL"
+            cells.append((manual, section, verdict))
+
+        if bool(left["passed"]) == bool(right["passed"]):
+            moved = ""
+        elif right["passed"]:
+            moved = "FIXED"
+        else:
+            moved = "BROKE"
+
+        held = "*" if left.get("held_out") else " "
+        print(
+            f"{held} {str(question_id):<26} {str(left['language']):<5} "
+            f"| {cells[0][0]:>6} {cells[0][1]:>5} {cells[0][2]:>7} "
+            f"| {cells[1][0]:>6} {cells[1][1]:>5} {cells[1][2]:>7} | {moved}"
+        )
+
+    print("\n  * = held out (never used for tuning)")
+
+    fixed = comparison.moved(improved=True)
+    broke = comparison.moved(improved=False)
+    print(f"\nfixed by the right-hand run : {len(fixed)} {fixed}")
+    print(f"broken by it                : {len(broke)} {broke}")
+    if comparison.only_in_one:
+        print(f"only in one report          : {comparison.only_in_one}")
+    return 0
 
 
 async def _models(settings: Settings) -> int:

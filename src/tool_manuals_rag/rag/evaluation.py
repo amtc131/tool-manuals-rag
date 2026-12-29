@@ -31,6 +31,7 @@ from typing import Callable, Sequence
 
 from pydantic import BaseModel, ConfigDict
 
+from tool_manuals_rag.errors import InvalidRequestError
 from tool_manuals_rag.rag.retriever import RetrievedChunk, Retriever
 
 
@@ -225,6 +226,57 @@ class RetrievalReport:
         if not answerable:
             return 0.0
         return sum(1 for r in answerable if predicate(r)) / len(answerable)
+
+
+@dataclass(frozen=True, slots=True)
+class Comparison:
+    """Two runs of the same questions, lined up by question id.
+
+    Built from the saved JSON rather than from two live retrievers, so the
+    two sides need not be runnable at the same time: one may need a key the
+    other does not, and a report keeps after the index has been rebuilt.
+    """
+
+    left_model: str
+    right_model: str
+    left: dict[str, dict[str, object]]
+    right: dict[str, dict[str, object]]
+    order: list[str]
+
+    @classmethod
+    def from_files(cls, left_path: Path, right_path: Path) -> "Comparison":
+        left = json.loads(left_path.read_text(encoding="utf-8"))
+        right = json.loads(right_path.read_text(encoding="utf-8"))
+
+        left_by_id = {r["id"]: r for r in left["results"]}
+        right_by_id = {r["id"]: r for r in right["results"]}
+        shared = [rid for rid in left_by_id if rid in right_by_id]
+        if not shared:
+            raise InvalidRequestError(
+                "The two reports have no question in common. They were "
+                "probably run on different question sets."
+            )
+        return cls(
+            left_model=str(left["embedding_model"]),
+            right_model=str(right["embedding_model"]),
+            left=left_by_id,
+            right=right_by_id,
+            order=shared,
+        )
+
+    @property
+    def only_in_one(self) -> list[str]:
+        """Question ids present in one report but not the other."""
+        return sorted(set(self.left) ^ set(self.right))
+
+    def moved(self, *, improved: bool) -> list[str]:
+        """Questions that one side passes and the other does not."""
+        return [
+            rid
+            for rid in self.order
+            if bool(self.right[rid]["passed"]) is improved
+            and bool(self.left[rid]["passed"]) is not improved
+        ]
 
 
 async def run_retrieval_report(

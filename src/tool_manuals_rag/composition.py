@@ -92,7 +92,7 @@ def build_retriever(settings: Settings, index: VectorIndex) -> Retriever:
         index,
         build_embeddings(settings),
         limit=settings.retrieval_limit,
-        min_score=settings.retrieval_min_score,
+        min_score=settings.min_score,
     )
 
 
@@ -142,7 +142,7 @@ def build_services(settings: Settings) -> AppServices:
             index,
             embeddings,
             limit=settings.retrieval_limit,
-            min_score=settings.retrieval_min_score,
+            min_score=settings.min_score,
         ),
         timeout_seconds=settings.llm_timeout_seconds,
         total_timeout_seconds=settings.llm_total_timeout_seconds,
