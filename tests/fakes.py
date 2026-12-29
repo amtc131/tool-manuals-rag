@@ -1,14 +1,15 @@
-"""Test doubles for the ChatModel port.
+"""Test doubles for the ChatModel and Embeddings ports.
 
-Each one satisfies the Protocol structurally: none of them imports or
-subclasses ChatModel. They also count their calls, which is how the retry
-tests check that retries happened the expected number of times.
+Each one satisfies its Protocol structurally: none of them imports or
+subclasses the port. They also count their calls, which is how the retry
+and ingestion tests check that work happened the expected number of times.
 """
 
 import asyncio
 from typing import Sequence
 
 from tool_manuals_rag.errors import TransientModelError
+from tool_manuals_rag.rag.embeddings import FakeEmbeddings
 from tool_manuals_rag.services.chat_model import Message
 
 
@@ -64,3 +65,32 @@ class BrokenChatModel:
     async def complete(self, messages: Sequence[Message]) -> str:
         self.call_count += 1
         raise ValueError("the adapter has a bug")
+
+
+class CountingEmbeddings:
+    """FakeEmbeddings that records how much work it was asked to do.
+
+    The ingestion tests use the counters to prove that an unchanged manual
+    costs nothing: with a real model every embedded text is money.
+    """
+
+    def __init__(self, dimensions: int = 32) -> None:
+        self._inner = FakeEmbeddings(dimensions=dimensions)
+        self.embedded_texts: list[str] = []
+        self.query_count = 0
+
+    @property
+    def model_id(self) -> str:
+        return self._inner.model_id
+
+    @property
+    def dimensions(self) -> int:
+        return self._inner.dimensions
+
+    async def embed_documents(self, texts: Sequence[str], /) -> list[list[float]]:
+        self.embedded_texts.extend(texts)
+        return await self._inner.embed_documents(texts)
+
+    async def embed_query(self, text: str, /) -> list[float]:
+        self.query_count += 1
+        return await self._inner.embed_query(text)

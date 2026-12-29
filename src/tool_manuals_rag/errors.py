@@ -58,3 +58,16 @@ class ModelUnavailableError(AppError):
 
     status_code = HTTPStatus.SERVICE_UNAVAILABLE
     code = "model_unavailable"
+
+
+class IndexUnavailableError(AppError):
+    """The index on disk is missing, incomplete, or not ours to load."""
+
+    status_code = HTTPStatus.SERVICE_UNAVAILABLE
+    code = "index_unavailable"
+
+
+class IndexNotFoundError(IndexUnavailableError):
+    """There is no index yet; it has to be built before it can be queried."""
+
+    code = "index_not_found"

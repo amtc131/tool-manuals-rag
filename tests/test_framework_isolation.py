@@ -1,9 +1,9 @@
 """Guards the rule that the domain and the services ignore the framework.
 
 ChatService must be usable from a script, a worker or the stage 5 agent
-without dragging in a web server. If someone later adds a FastAPI import to
-one of these modules, or makes it import something that pulls one in, the
-test below fails.
+without dragging in a web server, and the ingestion command line must run
+without one at all. If someone later adds a FastAPI import to one of these
+modules, or makes it import something that pulls one in, the test fails.
 """
 
 import subprocess
@@ -18,6 +18,14 @@ FRAMEWORK_FREE_MODULES = [
     "tool_manuals_rag.services.chat_model",
     "tool_manuals_rag.services.chat_service",
     "tool_manuals_rag.services.fake_chat_model",
+    "tool_manuals_rag.services.ingestion_service",
+    "tool_manuals_rag.rag.documents",
+    "tool_manuals_rag.rag.loaders",
+    "tool_manuals_rag.rag.chunking",
+    "tool_manuals_rag.rag.embeddings",
+    "tool_manuals_rag.rag.index",
+    # The command line runs ingestion without a web server at all.
+    "tool_manuals_rag.cli",
 ]
 
 # Importing in a fresh interpreter is what makes this meaningful: inside the

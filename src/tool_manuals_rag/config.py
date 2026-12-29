@@ -1,6 +1,7 @@
 """Application configuration, loaded from environment variables and .env."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -36,6 +37,20 @@ class Settings(BaseSettings):
     llm_total_timeout_seconds: float = Field(default=45.0, gt=0)
     llm_max_attempts: int = Field(default=3, ge=1, le=5)
     llm_retry_backoff_seconds: float = Field(default=0.5, ge=0)
+
+    # Where manuals are read from and where the index is written.
+    manuals_dir: Path = Path("data/manuals")
+    index_dir: Path = Path("data/index")
+
+    # Chunking. Characters, not tokens: the splitter counts characters, and
+    # a character budget is what keeps a chunk citable as one page or
+    # section rather than a whole manual.
+    chunk_size: int = Field(default=900, gt=0)
+    chunk_overlap: int = Field(default=150, ge=0)
+
+    # Length of every embedding vector. Must match the embedding model;
+    # the index manifest records both and refuses a mismatch.
+    embedding_dimensions: int = Field(default=256, gt=0)
 
     # Hard cap on the request body, enforced before FastAPI parses it.
     # A field's max_length only applies once the body is already in memory.
