@@ -31,7 +31,12 @@ from tool_manuals_rag.errors import (
     TransientModelError,
     WrongLanguageError,
 )
-from tool_manuals_rag.language import Language, detect_language, written_in
+from tool_manuals_rag.language import (
+    Language,
+    detect_language,
+    is_wrong_language,
+    written_in,
+)
 from tool_manuals_rag.rag.documents import Chunk
 from tool_manuals_rag.rag.retriever import RetrievedChunk, Retriever
 from tool_manuals_rag.services.chat_model import ChatModel, Message
@@ -136,8 +141,12 @@ class ChatService:
         Only a grounded answer is checked. The refusal is written by this
         application, in the language it was asked for, so checking it would
         only ever test this code against itself.
+
+        "Clearly wrong", not "not provably right": a retry costs a call and
+        a second wrong reading costs the client a 502, so an answer the
+        heuristic cannot read either way is left as it is.
         """
-        return answer.grounded and written_in(answer.text) != language
+        return answer.grounded and is_wrong_language(answer.text, language)
 
     async def _retry_in(
         self,
@@ -156,7 +165,9 @@ class ChatService:
         """
         logger.warning(
             "Answer came back in %s, not %s; retrying once",
-            written_in(previous) or "an unreadable script",
+            "a script this application cannot read"
+            if written_in(previous) == "other"
+            else written_in(previous),
             language,
         )
         raw = await self._complete_within_budget(

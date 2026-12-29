@@ -3,7 +3,11 @@
 import pytest
 
 from tool_manuals_rag.agent.prompts import refusal_message
-from tool_manuals_rag.language import detect_language, written_in
+from tool_manuals_rag.language import (
+    detect_language,
+    is_wrong_language,
+    written_in,
+)
 
 
 @pytest.mark.parametrize(
@@ -74,7 +78,7 @@ def test_an_answer_in_another_script_is_not_english(
     answer: str, script: str
 ) -> None:
     """The bug this guards against, with the exact text that revealed it."""
-    assert written_in(answer) is None, script
+    assert written_in(answer) == "other", script
 
 
 def test_a_question_in_another_script_still_gets_an_answer_language() -> None:
@@ -86,7 +90,7 @@ def test_a_question_in_another_script_still_gets_an_answer_language() -> None:
 def test_a_citation_marker_does_not_make_a_foreign_answer_latin() -> None:
     """The [1] is punctuation and a digit, neither of which is a letter, so
     it cannot tip the count."""
-    assert written_in("থার্মাল [1] [2] [3]") is None
+    assert written_in("থার্মাল [1] [2] [3]") == "other"
 
 
 def test_latin_text_is_still_read_as_one_of_the_two() -> None:
@@ -100,11 +104,41 @@ def test_an_accented_latin_answer_counts_as_latin() -> None:
     assert written_in("Según el manual, cada 100 horas. [1]") == "es"
 
 
-def test_a_short_answer_with_no_function_words_reads_as_english() -> None:
-    """A known limit, written down rather than hidden: "Every 50 hours" has
-    nothing to count, and English is the language of the manuals."""
-    assert written_in("50 hours. [1]") == "en"
+# -- not knowing is not the same as English -------------------------------
+
+#: Answers as short as the data the manuals hold: a number and a unit, with
+#: no function word either way. All three were written for questions asked
+#: in Spanish, and none of them is evidence of any language.
+NOTHING_TO_COUNT = ["10 horas. [1]", "Rosca izquierda. [1]", "450 Nm [1]"]
 
 
-def test_an_answer_with_no_letters_at_all_is_not_rejected() -> None:
-    assert written_in("50 [1]") == "en"
+@pytest.mark.parametrize("answer", NOTHING_TO_COUNT)
+def test_an_answer_with_nothing_to_count_is_unknown(answer: str) -> None:
+    """None, not "en". Falling back to English here is what made a correct
+    Spanish answer look like an answer in the wrong language."""
+    assert written_in(answer) is None
+
+
+@pytest.mark.parametrize("answer", NOTHING_TO_COUNT)
+def test_unknown_is_not_the_wrong_language(answer: str) -> None:
+    """In either direction: there is no evidence to contradict."""
+    assert not is_wrong_language(answer, "es")
+    assert not is_wrong_language(answer, "en")
+
+
+def test_clear_evidence_of_the_other_language_is_wrong() -> None:
+    assert is_wrong_language("Limpia las mordazas cada 50 horas. [1]", "en")
+    assert is_wrong_language("Clean the chuck jaws every 50 hours. [1]", "es")
+
+
+def test_the_expected_language_is_never_wrong() -> None:
+    assert not is_wrong_language("Clean the chuck jaws every hour. [1]", "en")
+    assert not is_wrong_language("Limpia las mordazas cada hora. [1]", "es")
+
+
+@pytest.mark.parametrize("expected", ["en", "es"])
+def test_another_script_is_wrong_whatever_was_asked(expected: str) -> None:
+    """The reason the unknown case cannot simply be "do not check": a script
+    this heuristic cannot read is positive evidence, not missing evidence."""
+    assert is_wrong_language(BENGALI_ANSWER, expected)  # type: ignore[arg-type]
+    assert is_wrong_language(ARABIC_ANSWER, expected)  # type: ignore[arg-type]

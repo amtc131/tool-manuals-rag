@@ -8,6 +8,15 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+#: How hard a reasoning model is asked to think. Spelled out here rather
+#: than imported from the OpenAI SDK, which this module must not load: the
+#: fake path has to work with no SDK installed at all. pydantic validates
+#: the value, so a typo in the environment fails at startup instead of
+#: being rejected by the API one call later.
+ReasoningEffort = Literal[
+    "none", "minimal", "low", "medium", "high", "xhigh", "max"
+]
+
 #: Relevance floor per embedding backend, each chosen by measurement on the
 #: ten tuning questions and never on the six held-out ones.
 #:
@@ -21,15 +30,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 #: fake (hashing bag-of-words): no floor separates anything, because the
 #: score measures word overlap rather than relevance. 0.15 is kept because
 #: it costs nothing and drops the obviously unrelated.
-#: How hard a reasoning model is asked to think. Spelled out here rather
-#: than imported from the OpenAI SDK, which this module must not load: the
-#: fake path has to work with no SDK installed at all. pydantic validates
-#: the value, so a typo in the environment fails at startup instead of
-#: being rejected by the API one call later.
-ReasoningEffort = Literal[
-    "none", "minimal", "low", "medium", "high", "xhigh", "max"
-]
-
 DEFAULT_MIN_SCORE: Final[dict[str, float]] = {
     "fake": 0.15,
     "openai": 0.36,

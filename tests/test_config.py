@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from tool_manuals_rag.config import Settings, get_settings
-from tests.settings_support import IsolatedSettings
+from tests.settings_support import ExampleFileSettings, IsolatedSettings
 
 
 #: The variables conftest pins for the whole suite. A test about defaults
@@ -126,3 +126,53 @@ def test_a_floor_of_zero_is_honoured_and_not_treated_as_unset(
     monkeypatch.setenv("RETRIEVAL_MIN_SCORE", "0.0")
 
     assert IsolatedSettings(embedding_backend="openai").min_score == 0.0
+
+
+# -- what .env.example actually gives you ---------------------------------
+
+
+def test_the_example_env_file_leaves_the_floor_to_the_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A value in the example file wins over the per-backend default.
+
+    The two switches a reader is told to flip are EMBEDDING_BACKEND and
+    OPENAI_CHAT_MODEL. If .env.example also spells out RETRIEVAL_MIN_SCORE,
+    flipping the backend to openai keeps the fake backend's floor, and the
+    difference does not announce itself: retrieval simply returns chunks
+    that should have been dropped.
+    """
+    _clear_environment(monkeypatch, "RETRIEVAL_MIN_SCORE")
+    monkeypatch.setenv("EMBEDDING_BACKEND", "openai")
+
+    settings = ExampleFileSettings()
+
+    assert settings.embedding_backend == "openai"
+    assert settings.retrieval_min_score is None
+    assert settings.min_score == 0.36
+
+
+def test_the_example_env_file_still_defaults_to_the_fake_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Copying it must not put anyone one command away from a bill."""
+    _clear_environment(monkeypatch, "RETRIEVAL_MIN_SCORE")
+
+    settings = ExampleFileSettings()
+
+    assert settings.embedding_backend == "fake"
+    assert settings.openai_chat_model in (None, "")
+    assert settings.min_score == 0.15
+
+
+def test_the_example_env_file_asks_for_no_reasoning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reasoning tokens are billed as output and come out of the same cap as
+    the answer, so a cap set for three sentences can be spent entirely on
+    thinking and return nothing. This is the setting every measurement in
+    the documentation was taken with.
+    """
+    _clear_environment(monkeypatch, "LLM_REASONING_EFFORT")
+
+    assert ExampleFileSettings().llm_reasoning_effort == "none"

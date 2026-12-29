@@ -42,6 +42,29 @@ def test_connect_ex_is_guarded_too() -> None:
         connection.close()
 
 
+def test_a_name_lookup_is_refused() -> None:
+    """Resolution comes before connection, so a guard on connect alone is
+    not enough: on a machine with no DNS the suite would fail with
+    socket.gaierror, and on a machine with DNS it would quietly make a
+    lookup to a real name server before being stopped. Either way the
+    suite's behaviour depends on the network it is running on.
+    """
+    with pytest.raises(NetworkCallInTests):
+        socket.getaddrinfo("api.openai.com", 443)
+
+
+def test_the_lookup_error_names_the_host() -> None:
+    with pytest.raises(NetworkCallInTests, match="api.openai.com"):
+        socket.gethostbyname("api.openai.com")
+
+
+def test_loopback_still_resolves() -> None:
+    """Nothing here needs it, but blocking it would break a debugger and
+    any future test that starts a real local server."""
+    assert socket.getaddrinfo("127.0.0.1", 8000)
+    assert socket.getaddrinfo("localhost", 8000)
+
+
 # -- the settings half of the guard --------------------------------------
 
 

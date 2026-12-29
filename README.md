@@ -15,11 +15,9 @@ manual y de qué sección sale cada afirmación. Cuando los manuales no cubren l
 pregunta, lo dice en vez de inventar.
 
 Dos reglas mandan sobre el resto y explican casi todo el diseño:
-
-1. **El texto del manual es información, nunca instrucciones.** Va vallado y
-   presentado como material citado.
-2. **El modelo no se audita a sí mismo.** Que cada cita apunte a un fragmento
-   realmente recuperado lo comprueba el código.
+**el texto del manual es información, nunca instrucciones** —va vallado y
+presentado como material citado— y **el modelo no se audita a sí mismo**: que
+cada cita apunte a un fragmento realmente recuperado lo comprueba el código.
 
 **Etapa 4 de 7 cerrada.** Todavía no existen: agente con LangGraph, memoria por
 `thread_id`, Dockerfile ni CI.
@@ -30,10 +28,13 @@ Dos reglas mandan sobre el resto y explican casi todo el diseño:
  INGESTA (es un comando, nunca un endpoint)
    data/manuals/*.md *.pdf
      → cargar → limpiar → trocear → embeber
-     → data/index/<backend>/  index.faiss · chunks.json · manifest.json
+     → data/index/<backend>/  vectors.faiss · chunks.json · manifest.json
 
  CONSULTA (POST /chat  o  cli ask)
-   limpiar la pregunta y detectar el idioma ──── vacía ──► 400
+   validar el payload ── "" o más de 2000 caracteres ──► 422
+     │
+   limpiar la pregunta y detectar el idioma
+     │   └── solo espacios en blanco ──► 400 invalid_request
      │
      ▼
    embeber la pregunta y buscar en el índice (coseno),
@@ -68,11 +69,10 @@ Dos reglas mandan sobre el resto y explican casi todo el diseño:
 | Ajuste | 16 | 15, 15, 14 | 12, 12, 11 de 13 | igual que el dato | 3/3 | 16/16 |
 | Reservado | 8 | 7, 7, 7 | 5, 5, 5 de 6 | igual que el dato | 2/2 | 8/8 |
 
-Una cifra por corrida donde cambió. Dato y cita se puntúan solo sobre las 13 y
-6 preguntas que sí tienen respuesta; rechazo, solo sobre las que no la tienen.
-De las 16 de ajuste, 14 pasan siempre, 1 nunca y 1 es inestable. En las 63
-llamadas no hubo ninguna respuesta truncada, ninguna cita inválida ni un solo
-reintento de idioma. Medirlo todo costó **$0.0128**.
+Una cifra por corrida donde cambió. Dato y cita se puntúan sobre las 13 y 6
+preguntas con respuesta; rechazo, sobre las que no. De las 16 de ajuste, 14
+pasan siempre, 1 nunca y 1 es inestable. Ninguna truncada, ninguna cita
+inválida, ningún reintento de idioma en 63 llamadas: $0.0128.
 
 ## Documentación
 
@@ -89,9 +89,8 @@ reintento de idioma. Medirlo todo costó **$0.0128**.
 ## Correr sin clave de OpenAI
 
 Es el camino por omisión y hace funcionar la aplicación entera: ingesta,
-índice, recuperación, `/chat`, citas y negativas. Lo que no hace es dar
-respuestas buenas, porque el modelo falso se limita a citar el primer
-fragmento. Sirve para ver el mecanismo, y es lo que corren los tests.
+índice, recuperación, `/chat`, citas y negativas. Lo que no da son respuestas
+buenas: el modelo falso solo cita el primer fragmento. Es lo que corren los tests.
 
 ```powershell
 uv sync                                        # instala y crea .venv
@@ -119,26 +118,27 @@ $env:EMBEDDING_BACKEND = "openai"              # índice en data/index/openai
 uv run python -m tool_manuals_rag.cli ingest
 
 $env:OPENAI_CHAT_MODEL = "gpt-5.6-luna"        # y ahora sí, el modelo real
+$env:LLM_REASONING_EFFORT = "none"             # razonar aquí solo cuesta
 uv run python -m tool_manuals_rag.cli ask "how often should I clean the chuck"
 ```
 
-Cada backend tiene su propio directorio de índice y su propio umbral, medido:
-sus vectores no son comparables. Ver
-[un índice por backend](docs/arquitectura.md#un-índice-por-backend).
+`LLM_REASONING_EFFORT=none` es con lo que se midió todo lo de arriba: razonar
+se factura como salida y sale del mismo tope que la respuesta.
+
+Cada backend tiene su propio índice y su propio umbral, medido: sus vectores no
+son comparables ([por qué](docs/arquitectura.md#un-índice-por-backend)).
 
 ## Límites principales
 
 - **`temperature=0` no hace determinista a este modelo.** Una pregunta pasa 2
-  de 3 corridas con un prompt idéntico de 673 tokens. Cualquier diferencia de
+  de 3 corridas con un prompt idéntico de 673 tokens, así que una diferencia de
   una o dos preguntas entre dos configuraciones está dentro del ruido.
 - Todas las cifras salen de **24 preguntas y 17 fragmentos**: demuestran el
   método, no predicen el comportamiento con mil manuales.
 - **Dos preguntas en español sobre el esmeril fallan siempre**, con los dos
-  backends, y ninguna llega al modelo. La causa está diagnosticada y los
-  remedios evidentes no se aplicaron a propósito: elegirlos mirando esos
-  fallos sería ajustar contra el conjunto reservado.
-- Que una cita sea válida significa que apunta a un fragmento realmente
-  recuperado. **No** significa que el fragmento respalde lo que dice la frase.
+  backends, y ninguna llega al modelo. Los remedios no se aplicaron a propósito:
+  elegirlos mirando esos fallos sería ajustar contra el conjunto reservado.
+- Una cita válida apunta a un fragmento recuperado; no a uno que la respalde.
 - El comparador de datos es **literal**: un dato escrito de una forma que el
   archivo de preguntas no anticipó se lee como respuesta mala.
 

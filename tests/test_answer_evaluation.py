@@ -243,6 +243,40 @@ def test_the_wrong_language_fails_even_when_everything_else_is_right() -> None:
     assert "answered in en, question is in es" in (result.failure or "")
 
 
+@pytest.mark.parametrize(
+    "text", ["10 horas. [1]", "Rosca izquierda. [1]", "450 Nm [1]"]
+)
+def test_an_answer_with_nothing_to_count_is_not_a_language_failure(
+    text: str,
+) -> None:
+    """The evaluation and the application must read an answer the same way.
+
+    Scoring these as the wrong language would report a measurement failure
+    as a model failure, which is the worst kind of wrong number: it looks
+    like a result.
+    """
+    result = AnswerResult(
+        question=question(
+            language="es",
+            question="¿Cada cuántas horas limpio el portabrocas?",
+            expected_answer_contains=["10"],
+        ),
+        answer=answered(text, MAINTENANCE),
+    )
+    assert result.answered_in is None
+    assert result.language_correct is True
+
+
+def test_an_answer_in_another_script_is_still_a_language_failure() -> None:
+    result = AnswerResult(
+        question=question(),
+        answer=answered("এটি থার্মাল শাটডাউন। [1]", MAINTENANCE),
+    )
+    assert result.answered_in == "other"
+    assert result.language_correct is False
+    assert "answered in other" in (result.failure or "")
+
+
 def test_a_failed_call_is_recorded_and_not_counted_as_a_refusal() -> None:
     """A run that loses a call must not look like a run that refused."""
     result = AnswerResult(

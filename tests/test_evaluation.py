@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from tool_manuals_rag.rag.documents import Chunk
 from tool_manuals_rag.rag.evaluation import (
@@ -245,6 +246,40 @@ def test_the_question_set_parses() -> None:
     assert len(questions) >= 16
     assert load_questions(QUESTIONS_FILE, held_out=False)
     assert load_questions(QUESTIONS_FILE, held_out=True)
+
+
+def test_a_question_in_an_unsupported_language_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """The application can only answer in two languages, so a third one in
+    the question file is a mistake, not a feature. Caught at load time: a
+    language nothing can satisfy would otherwise score every answer to that
+    question as the wrong language, which reads as a model failure.
+    """
+    path = tmp_path / "questions.json"
+    path.write_text(
+        json.dumps(
+            {
+                "description": "a question in a language the app cannot answer",
+                "questions": [
+                    {
+                        "id": "q",
+                        "language": "fr",
+                        "question": "À quelle fréquence nettoyer le mandrin ?",
+                        "answerable": True,
+                        "held_out": False,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValidationError) as raised:
+        load_questions(path)
+
+    # Rejected for the language, not for some other defect in the fixture.
+    assert "language" in str(raised.value)
 
 
 def test_the_tuning_set_has_the_required_mix() -> None:

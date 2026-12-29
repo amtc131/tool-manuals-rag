@@ -282,7 +282,11 @@ uv run python -m tests.pdf_fixtures
 
 `POST /chat` recorre siempre el mismo camino:
 
-1. **Limpiar y detectar idioma.** Una pregunta en blanco se rechaza con `400`.
+1. **Limpiar y detectar idioma.** Dos rechazos distintos, y conviene no
+   confundirlos: una pregunta vacía o de más de 2000 caracteres no llega
+   hasta aquí, la rechaza pydantic con `422 validation_error`; una que solo
+   trae espacios sí pasa `min_length=1` y la rechaza el servicio con
+   `400 invalid_request`.
 2. **Recuperar.** Se embebe la pregunta y se buscan los `RETRIEVAL_LIMIT`
    fragmentos más cercanos. Se descarta todo lo que quede por debajo de
    `RETRIEVAL_MIN_SCORE`.
@@ -358,13 +362,20 @@ fragmento intente, si la respuesta no cita fragmentos reales, se descarta.
 
 ### El idioma de la respuesta
 
-Son dos funciones, y la diferencia entre ellas importa. Eran una sola, y eso
-era un error.
+Son tres funciones, y la diferencia entre ellas importa. Empezaron siendo una,
+y ahí estaban los dos errores que se describen más abajo.
 
 - `detect_language` responde «¿en qué idioma hay que contestar?» y **cae a
-  inglés** cuando no puede decidir. Se usa sobre la pregunta.
-- `written_in` responde «¿en cuál de los dos está esto, si es que está en
-  alguno?» y devuelve `None` cuando no puede leerlo. Se usa sobre la respuesta.
+  inglés** cuando no puede decidir. Se usa sobre la pregunta, que siempre hay
+  que contestar en algo.
+- `written_in` responde «¿en qué está escrito esto?» con **tres** respuestas
+  posibles, y no da lo mismo confundir dos de ellas: uno de los dos idiomas,
+  `"other"` para un alfabeto que no cubre, y `None` cuando no hay nada que
+  contar.
+- `is_wrong_language` responde «¿está esto claramente en otro idioma?». Es la
+  que deciden el reintento y el error, y la que usa también la evaluación: si
+  el medidor y la aplicación leyeran la respuesta con reglas distintas, el
+  informe contaría como fallo del modelo lo que es un fallo del medidor.
 
 Las dos cuentan palabras funcionales (`the`, `how`, `is` frente a `que`,
 `cómo`, `cuál`); las palabras técnicas compartidas, como «torque» o «chuck», no
@@ -387,6 +398,22 @@ contienen ninguna palabra funcional latina y la caída a inglés era exactamente
 lo que pasaba con un texto que la heurística no sabe leer. Las dos son hoy los
 casos de prueba de `written_in`, copiadas tal cual.
 
+El segundo error era el contrario, y tardó más en verse: **no saber tampoco era
+inglés**. Mientras un empate —incluido el caso de no tener ninguna palabra
+funcional— se leía como inglés, estas tres respuestas a preguntas en español
+
+```
+10 horas. [1]        Rosca izquierda. [1]        450 Nm [1]
+```
+
+se leían como inglés, se reintentaban y, si el modelo repetía lo mismo, se
+devolvían como `502 wrong_language`. Las tres son correctas: el dato de estos
+manuales es un número y una unidad, y una respuesta que es solo el dato no
+tiene palabras funcionales en ningún idioma. Hoy eso es `None`, y sobre `None`
+no se hace nada: no hay evidencia que contradecir, y actuar cuesta una llamada
+y puede convertir una respuesta buena en un error. Otro alfabeto sí es
+evidencia, y se sigue rechazando.
+
 El idioma se usa para tres cosas:
 
 1. Elegir el texto de la negativa, que la escribe la aplicación.
@@ -394,7 +421,8 @@ El idioma se usa para tres cosas:
    el idioma de la pregunta», dice `Write the whole answer in Spanish`. La
    aplicación ya detectó el idioma; pedirle al modelo que lo deduzca es darle
    una oportunidad más de equivocarse.
-3. Comprobar la respuesta al volver. Si no coincide, se reintenta **una vez**,
+3. Comprobar la respuesta al volver. Solo si hay **evidencia clara** de otro
+   idioma se reintenta **una vez**,
    mostrándole al modelo lo que contestó y qué estaba mal: un reintento idéntico
    no sirve de nada con `temperature=0`. Si vuelve a fallar, `502
    wrong_language`. Ni devolver la respuesta, que el lector podría no saber
@@ -406,7 +434,11 @@ reintento**: 16/16 y 8/8 en idioma, en las seis corridas.
 
 Sigue siendo una heurística deliberadamente tonta, y su límite está escrito en
 los límites conocidos: un idioma de alfabeto latino, como el francés o el
-italiano, se seguiría clasificando como uno de los dos.
+italiano, se seguiría clasificando como uno de los dos. Por eso el idioma de
+una pregunta del conjunto de evaluación no es texto libre sino uno de los dos
+valores que la aplicación sabe contestar, validado al cargar el archivo: un
+tercer idioma ahí no se podría satisfacer, y cada respuesta a esa pregunta se
+contaría como idioma equivocado, que parece un fallo del modelo.
 
 ## Tests y tipos
 
@@ -426,9 +458,14 @@ dobles de test, que es exactamente donde debe sentirse un cambio de puerto.
 No es una convención, es una propiedad que el propio conjunto de tests obliga.
 Dos fixtures `autouse` en `tests/conftest.py`:
 
-1. **`no_network`** hace que cualquier intento de abrir una conexión saliente
-   lance `NetworkCallInTests`. Cubre `connect` y `connect_ex`; solo deja pasar
-   loopback.
+1. **`no_network`** hace que cualquier intento de salir a la red lance
+   `NetworkCallInTests`. Cubre la conexión (`connect`, `connect_ex`) y también
+   la **resolución de nombres** (`getaddrinfo` y el antiguo `gethostbyname`);
+   solo deja pasar loopback. La resolución va primero, así que sin ella la
+   suite dependía de la máquina: sin DNS fallaba con `socket.gaierror` en vez
+   del error de la guarda, y con DNS mandaba una consulta de verdad a un
+   servidor de nombres antes de que nada la parara. Comprobado corriendo la
+   suite entera con el resolutor del sistema fallando: 391 tests pasan.
 2. **`safe_settings_environment`** fija `EMBEDDING_BACKEND=fake` y vacía
    `OPENAI_CHAT_MODEL` y `OPENAI_API_KEY` como variables de entorno, que tienen
    precedencia sobre `.env` en pydantic-settings.
@@ -536,7 +573,7 @@ se versiona.
 | `LLM_MAX_ATTEMPTS`          | `3`                        | Intentos totales, incluido el primero     |
 | `LLM_RETRY_BACKOFF_SECONDS` | `0.5`                      | Espera base entre reintentos              |
 | `LLM_MAX_OUTPUT_TOKENS`     | `600`                      | Tope de lo que puede costar una respuesta |
-| `LLM_REASONING_EFFORT`      | vacío                      | `none`…`max`; vacío no envía el campo     |
+| `LLM_REASONING_EFFORT`      | vacío (`none` en .env.example) | `none`…`max`; vacío no envía el campo |
 | `LLM_TEMPERATURE`           | `0.0`                      | Muestreo; vacío no envía el campo         |
 | `MAX_REQUEST_BODY_BYTES`    | `65536`                    | Tope del cuerpo de la petición            |
 | `MANUALS_DIR`               | `data/manuals`             | De dónde se leen los manuales             |
@@ -552,7 +589,10 @@ se versiona.
 
 `RETRIEVAL_MIN_SCORE` no tiene un valor fijo: cada backend trae el suyo, medido
 (`DEFAULT_MIN_SCORE` en `config.py`), y la variable los sobrescribe a los dos,
-que es lo que permite barrer el umbral sin tocar el código.
+que es lo que permite barrer el umbral sin tocar el código. Por eso en
+`.env.example` va **comentada**: escrita ahí, cambiar a `EMBEDDING_BACKEND=openai`
+dejaría en pie el umbral del backend falso, y la diferencia no se anuncia —
+la recuperación simplemente devuelve fragmentos que debía haber descartado.
 
 | Backend | Umbral |
 |---|---:|

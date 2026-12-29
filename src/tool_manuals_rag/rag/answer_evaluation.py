@@ -49,7 +49,12 @@ from tool_manuals_rag.errors import (
     TruncatedAnswerError,
     WrongLanguageError,
 )
-from tool_manuals_rag.language import Language, written_in
+from tool_manuals_rag.language import (
+    Language,
+    Reading,
+    is_wrong_language,
+    written_in,
+)
 from tool_manuals_rag.rag.evaluation import EvalQuestion
 from tool_manuals_rag.services.chat_service import Answer, ChatService
 
@@ -177,28 +182,35 @@ class AnswerResult:
         )
 
     @property
-    def answered_in(self) -> Language | None:
-        """The language the answer is written in, as the app reads it.
+    def answered_in(self) -> Reading:
+        """What the answer is written in, as the application reads it.
 
         written_in, not detect_language: the second one falls back to
         English, which is right for deciding how to reply to a question and
         wrong for reporting what came back. An answer in Arabic is not an
-        answer in English.
+        answer in English, and "450 Nm" is not either: it is None, nothing
+        to go on.
         """
         return written_in(self.text) if self.answer else None
 
     @property
     def language_correct(self) -> bool | None:
-        """Answered in the language of the question, refusals included.
+        """Not written in a language other than the question's.
 
-        None when nothing usable came back: an empty string detects as
-        English, which would count a lost call as a correct English answer.
+        The same rule the application applies, and it has to be the same
+        one: scoring an answer the heuristic cannot read either way as a
+        language failure would report a measurement defect as a model
+        defect. Only clear evidence of another language, or of another
+        script, fails here.
+
+        None when nothing came back at all, so a lost call is not counted
+        as an answer in the right language.
         """
         if self.wrong_language:
             return False
-        if self.answer is None:
+        if self.answer is None or not self.text.strip():
             return None
-        return self.answered_in == self.question.language
+        return not is_wrong_language(self.text, self.question.language)
 
     @property
     def passed(self) -> bool:

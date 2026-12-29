@@ -32,6 +32,7 @@ from typing import Callable, Sequence
 from pydantic import BaseModel, ConfigDict
 
 from tool_manuals_rag.errors import InvalidRequestError
+from tool_manuals_rag.language import Language
 from tool_manuals_rag.rag.retriever import RetrievedChunk, Retriever
 
 
@@ -41,7 +42,12 @@ class EvalQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
-    language: str
+    #: One of the two languages the application can answer in. Validated
+    #: here rather than left as a free string: a third language is a
+    #: mistake in the file, and one that does not look like a mistake in
+    #: the results - every answer to that question would be scored as the
+    #: wrong language, which reads as a failure of the model.
+    language: Language
     question: str
     answerable: bool
     expected_source: str | None = None

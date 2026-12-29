@@ -231,6 +231,55 @@ async def test_an_answer_in_another_script_is_retried_too() -> None:
     assert answer.grounded
 
 
+#: A question in Spanish against manuals written in English. The floor is
+#: dropped to -1.0 on purpose: fake embeddings are a hashing bag of words
+#: and do not cross languages, so with the normal floor nothing would be
+#: retrieved and the model would never be called. What these tests are
+#: about is the check on the answer, not retrieval.
+SPANISH_QUESTION = "¿cada cuántas horas hay que limpiar el portabrocas?"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "answer", ["10 horas. [1]", "Rosca izquierda. [1]", "450 Nm [1]"]
+)
+async def test_an_answer_with_nothing_to_count_is_not_retried(
+    answer: str,
+) -> None:
+    """The data in these manuals is numbers and units. An answer that is
+    just the datum has no function word in either language, and retrying it
+    costs a call and can turn a good answer into a refusal.
+    """
+    model = ScriptedChatModel(answer)
+    service = build_service(
+        model,
+        await build_retriever(min_score=-1.0),
+        max_attempts=1,
+    )
+
+    result = await service.answer(SPANISH_QUESTION)
+
+    assert model.call_count == 1
+    assert result.grounded
+    assert result.text == answer
+
+
+@pytest.mark.anyio
+async def test_another_script_is_still_retried_for_a_spanish_question() -> None:
+    """Unknown is not evidence; another script is."""
+    model = ScriptedChatModel(
+        "এটি থার্মাল শাটডাউন। [1]", "Cada 50 horas de uso. [1]"
+    )
+    service = build_service(
+        model, await build_retriever(min_score=-1.0), max_attempts=1
+    )
+
+    result = await service.answer(SPANISH_QUESTION)
+
+    assert model.call_count == 2
+    assert result.text.startswith("Cada 50 horas")
+
+
 @pytest.mark.anyio
 async def test_a_right_language_answer_is_not_retried() -> None:
     model = ScriptedChatModel("Clean the chuck jaws every 50 hours. [1]")
