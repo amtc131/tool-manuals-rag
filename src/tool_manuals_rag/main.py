@@ -14,7 +14,7 @@ import logging
 from fastapi import FastAPI
 
 from tool_manuals_rag.config import Settings, get_settings
-from tool_manuals_rag.controllers import system_controller
+from tool_manuals_rag.controllers import chat_controller, system_controller
 from tool_manuals_rag.error_handlers import register_error_handlers
 
 
@@ -47,5 +47,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_error_handlers(app)
     app.include_router(system_controller.router)
+    app.include_router(chat_controller.router)
 
     return app

@@ -8,6 +8,15 @@ from tool_manuals_rag.main import create_app
 
 
 @pytest.fixture
+def anyio_backend() -> str:
+    """Run async tests on asyncio only, via the anyio plugin.
+
+    anyio ships with starlette, so the suite needs no extra test plugin.
+    """
+    return "asyncio"
+
+
+@pytest.fixture
 def settings() -> Settings:
     """Deterministic settings, independent of the developer's local .env."""
     return Settings(

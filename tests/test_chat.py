@@ -1,0 +1,120 @@
+"""Tests for POST /chat, through the HTTP layer."""
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from tool_manuals_rag.config import Settings
+from tool_manuals_rag.dependencies import get_chat_service
+from tool_manuals_rag.main import create_app
+from tool_manuals_rag.services.chat_service import ChatService
+from tests.fakes import FlakyChatModel, RecordingChatModel, SlowChatModel
+
+
+def app_with_model(settings: Settings, model: object, **overrides: float | int) -> FastAPI:
+    """An app whose ChatService uses the given test double.
+
+    Overriding get_chat_service, rather than reaching into the controller,
+    is the same seam production uses to choose a model.
+    """
+    options: dict[str, float | int] = {
+        "timeout_seconds": 5.0,
+        "max_attempts": 2,
+        "retry_backoff_seconds": 0.0,
+    }
+    options.update(overrides)
+    app = create_app(settings)
+    app.dependency_overrides[get_chat_service] = lambda: ChatService(
+        model=model,  # type: ignore[arg-type]
+        **options,  # type: ignore[arg-type]
+    )
+    return app
+
+
+def test_returns_the_answer(settings: Settings) -> None:
+    app = app_with_model(settings, RecordingChatModel(answer="Use a 10 mm wrench."))
+
+    response = TestClient(app).post("/chat", json={"question": "Which wrench?"})
+
+    assert response.status_code == 200
+    assert response.json() == {"answer": "Use a 10 mm wrench."}
+
+
+def test_runs_on_the_fake_model_by_default(client: TestClient) -> None:
+    """No dependency override: this is the model the app actually ships."""
+    response = client.post("/chat", json={"question": "Which wrench?"})
+
+    assert response.status_code == 200
+    assert response.json() == {"answer": "[fake model] You asked: Which wrench?"}
+
+
+@pytest.mark.parametrize(
+    ("payload", "field"),
+    [
+        ({"question": ""}, "body.question"),
+        ({}, "body.question"),
+        ({"question": "x" * 2001}, "body.question"),
+    ],
+)
+def test_rejects_an_invalid_payload(
+    client: TestClient, payload: dict[str, str], field: str
+) -> None:
+    response = client.post("/chat", json=payload)
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "validation_error"
+    assert [detail["field"] for detail in body["details"]] == [field]
+
+
+def test_a_slow_model_returns_504(settings: Settings) -> None:
+    model = SlowChatModel(delay_seconds=10.0)
+    app = app_with_model(settings, model, timeout_seconds=0.01, max_attempts=2)
+
+    response = TestClient(app).post("/chat", json={"question": "Which wrench?"})
+
+    assert response.status_code == 504
+    assert response.json() == {
+        "code": "model_timeout",
+        "message": "The model did not answer in time.",
+        "details": [],
+    }
+    assert model.call_count == 2
+
+
+def test_a_failing_model_returns_503(settings: Settings) -> None:
+    model = FlakyChatModel(failures=99)
+    app = app_with_model(settings, model, max_attempts=2)
+
+    response = TestClient(app).post("/chat", json={"question": "Which wrench?"})
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "model_unavailable"
+    assert model.call_count == 2
+
+
+def test_a_model_failure_does_not_leak_its_detail(settings: Settings) -> None:
+    model = FlakyChatModel(failures=99)
+    app = app_with_model(settings, model, max_attempts=2)
+
+    response = TestClient(app).post("/chat", json={"question": "Which wrench?"})
+
+    assert "temporary glitch" not in response.text
+
+
+def test_a_whitespace_only_question_is_rejected_by_the_service(
+    client: TestClient,
+) -> None:
+    """Pydantic's min_length=1 accepts "   "; the service does not.
+
+    Shows the two guards are not redundant: one checks the payload shape,
+    the other the domain rule.
+    """
+    response = client.post("/chat", json={"question": "   "})
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "code": "invalid_request",
+        "message": "The question must not be empty.",
+        "details": [],
+    }

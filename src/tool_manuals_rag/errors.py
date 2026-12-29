@@ -35,3 +35,26 @@ class InvalidRequestError(AppError):
 
     status_code = HTTPStatus.BAD_REQUEST
     code = "invalid_request"
+
+
+class TransientModelError(Exception):
+    """A model call failed in a way that may succeed if retried.
+
+    Raised by ChatModel implementations, never returned to the client: the
+    service converts it into ModelUnavailableError once retries run out.
+    It is not an AppError because it is an internal signal, not an outcome.
+    """
+
+
+class ModelTimeoutError(AppError):
+    """The model did not answer within the configured timeout."""
+
+    status_code = HTTPStatus.GATEWAY_TIMEOUT
+    code = "model_timeout"
+
+
+class ModelUnavailableError(AppError):
+    """The model kept failing after every allowed attempt."""
+
+    status_code = HTTPStatus.SERVICE_UNAVAILABLE
+    code = "model_unavailable"

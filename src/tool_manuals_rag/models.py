@@ -14,6 +14,22 @@ class HealthResponse(BaseModel):
     environment: str
 
 
+class ChatRequest(BaseModel):
+    """Payload of POST /chat."""
+
+    question: str = Field(
+        min_length=1,
+        max_length=2000,
+        description="The user's question about a tool manual.",
+    )
+
+
+class ChatResponse(BaseModel):
+    """Answer returned by POST /chat."""
+
+    answer: str
+
+
 class ErrorDetail(BaseModel):
     """A single field-level problem inside a validation error."""
 

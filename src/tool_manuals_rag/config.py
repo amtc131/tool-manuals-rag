@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,8 +24,14 @@ class Settings(BaseSettings):
     environment: str = "local"
     log_level: str = "INFO"
 
-    # Secret. Stays empty in tests; nothing in stage 1 uses it yet.
+    # Secret. Stays empty in tests; the fake model needs no credential.
     openai_api_key: str | None = None
+
+    # Chat model call budget. Named llm_* rather than model_* because
+    # pydantic reserves the "model_" prefix for its own attributes.
+    llm_timeout_seconds: float = Field(default=20.0, gt=0)
+    llm_max_attempts: int = Field(default=3, ge=1, le=5)
+    llm_retry_backoff_seconds: float = Field(default=0.5, ge=0)
 
 
 @lru_cache
