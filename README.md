@@ -13,7 +13,7 @@ sumarán LangChain, LangGraph, FAISS y OpenAI.
 - Configuración tipada con `pydantic-settings`, leída de variables de entorno y `.env`.
 - `GET /health`, que informa nombre, versión y entorno.
 - Manejo de errores centralizado: todo fallo devuelve el mismo sobre JSON.
-- 15 tests, ninguno hace red ni llama a OpenAI.
+- 18 tests, ninguno hace red ni llama a OpenAI.
 
 Todavía **no** existen: `/chat`, ingesta de manuales, índice vectorial, agente,
 Dockerfile ni CI. Están planificados en las etapas 2 a 7.
@@ -33,7 +33,7 @@ uv sync
 Copy-Item .env.example .env
 
 # 3. Levantar la API en modo desarrollo
-uv run uvicorn tool_manuals_rag.main:app --reload
+uv run uvicorn tool_manuals_rag.main:create_app --factory --reload
 ```
 
 La API queda en `http://127.0.0.1:8000`. La documentación interactiva que genera
@@ -65,7 +65,7 @@ uv run pytest -v
 
 ```
 src/tool_manuals_rag/
-  main.py            crea la app y conecta las piezas; no declara endpoints
+  main.py            factory create_app(); conecta las piezas, sin endpoints
   config.py          Settings con pydantic-settings
   dependencies.py    puntos de inyección para Depends
   models.py          esquemas de entrada y salida de la API

@@ -1,6 +1,12 @@
 """Application entry point: builds the app and wires the pieces together.
 
 No endpoint is declared here; routers live under controllers/.
+
+create_app is deliberately not called at module level: importing this file
+must have no side effects, so it neither reads .env nor configures logging.
+Uvicorn calls the factory itself:
+
+    uv run uvicorn tool_manuals_rag.main:create_app --factory --reload
 """
 
 import logging
@@ -43,6 +49,3 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(system_controller.router)
 
     return app
-
-
-app = create_app()
