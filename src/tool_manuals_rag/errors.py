@@ -53,6 +53,20 @@ class ModelTimeoutError(AppError):
     code = "model_timeout"
 
 
+class TruncatedAnswerError(AppError):
+    """The model hit the output limit before finishing its answer.
+
+    Not a TransientModelError: the same request truncates again, so
+    retrying it buys the same cut-off answer twice. It is a real outcome
+    with its own cause - the output cap is too low for this model, or its
+    reasoning tokens ate the budget before any visible text - and reporting
+    it as a wrong answer would blame the model for an operator's setting.
+    """
+
+    status_code = HTTPStatus.BAD_GATEWAY
+    code = "truncated_answer"
+
+
 class ModelUnavailableError(AppError):
     """The model kept failing after every allowed attempt."""
 

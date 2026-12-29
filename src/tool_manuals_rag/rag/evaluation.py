@@ -46,10 +46,28 @@ class EvalQuestion(BaseModel):
     answerable: bool
     expected_source: str | None = None
     expected_location_contains: str | None = None
-    expected_answer_contains: list[str] = []
+    #: The data the answer itself must state, one entry per fact. An entry
+    #: may list several spellings, any one of which counts as that fact:
+    #: the manuals are in English and some questions are in Spanish, so the
+    #: number is the same but the wording is not, and a word can be
+    #: inflected ("glaze" does not match "glazes" on its own).
+    expected_answer_contains: list[str | list[str]] = []
     #: Questions marked held_out are never used to tune anything. See the
     #: README: a threshold chosen on a question has already seen it.
     held_out: bool = False
+
+    @property
+    def required_facts(self) -> list[tuple[str, ...]]:
+        """Every fact the answer must state, as its accepted spellings.
+
+        The shorthand in the file is a bare string for the common case of a
+        fact with one spelling; this is the single form the checker works
+        with, so the checker has no shorthand to know about.
+        """
+        return [
+            (fact,) if isinstance(fact, str) else tuple(fact)
+            for fact in self.expected_answer_contains
+        ]
 
 
 class EvalSet(BaseModel):

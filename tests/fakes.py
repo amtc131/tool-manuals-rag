@@ -3,6 +3,10 @@
 Each one satisfies its Protocol structurally: none of them imports or
 subclasses the port. They also count their calls, which is how the retry
 and ingestion tests check that work happened the expected number of times.
+
+Every one of them carries a model_id, because the port has one. That is the
+checker earning its keep: adding model_id to ChatModel broke these doubles
+at type-check time, which is exactly where a port change should be felt.
 """
 
 import asyncio
@@ -20,6 +24,10 @@ class RecordingChatModel:
         self.answer = answer
         self.calls: list[Sequence[Message]] = []
 
+    @property
+    def model_id(self) -> str:
+        return "test-recording"
+
     async def complete(self, messages: Sequence[Message]) -> str:
         self.calls.append(list(messages))
         return self.answer
@@ -36,6 +44,10 @@ class FlakyChatModel:
         self.answer = answer
         self.call_count = 0
 
+    @property
+    def model_id(self) -> str:
+        return "test-flaky"
+
     async def complete(self, messages: Sequence[Message]) -> str:
         self.call_count += 1
         if self.call_count <= self._failures:
@@ -50,6 +62,10 @@ class SlowChatModel:
         self._delay_seconds = delay_seconds
         self.call_count = 0
 
+    @property
+    def model_id(self) -> str:
+        return "test-slow"
+
     async def complete(self, messages: Sequence[Message]) -> str:
         self.call_count += 1
         await asyncio.sleep(self._delay_seconds)
@@ -61,6 +77,10 @@ class BrokenChatModel:
 
     def __init__(self) -> None:
         self.call_count = 0
+
+    @property
+    def model_id(self) -> str:
+        return "test-broken"
 
     async def complete(self, messages: Sequence[Message]) -> str:
         self.call_count += 1
@@ -110,6 +130,10 @@ class ScriptedChatModel:
         self._answers = list(answers)
         self.prompts: list[list[Message]] = []
         self.call_count = 0
+
+    @property
+    def model_id(self) -> str:
+        return "test-scripted"
 
     @property
     def last_prompt(self) -> str:

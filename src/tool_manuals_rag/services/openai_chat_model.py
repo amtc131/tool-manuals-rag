@@ -22,15 +22,22 @@ from openai import (
     NotFoundError,
     PermissionDeniedError,
     RateLimitError,
+    omit,
 )
+from openai.types.shared import ReasoningEffort
 from openai.types.chat import (
+    ChatCompletion,
     ChatCompletionAssistantMessageParam,
     ChatCompletionMessageParam,
     ChatCompletionSystemMessageParam,
     ChatCompletionUserMessageParam,
 )
 
-from tool_manuals_rag.errors import ModelUnavailableError, TransientModelError
+from tool_manuals_rag.errors import (
+    ModelUnavailableError,
+    TransientModelError,
+    TruncatedAnswerError,
+)
 from tool_manuals_rag.services.chat_model import Message
 
 logger = logging.getLogger(__name__)
@@ -74,6 +81,7 @@ class OpenAIChatModel:
         model: str,
         timeout_seconds: float,
         max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+        reasoning_effort: ReasoningEffort = None,
     ) -> None:
         self._client = AsyncOpenAI(
             api_key=api_key,
@@ -83,6 +91,11 @@ class OpenAIChatModel:
         )
         self._model = model
         self._max_output_tokens = max_output_tokens
+        self._reasoning_effort: ReasoningEffort = reasoning_effort
+
+    @property
+    def model_id(self) -> str:
+        return self._model
 
     async def complete(self, messages: Sequence[Message], /) -> str:
         try:
@@ -90,6 +103,12 @@ class OpenAIChatModel:
                 model=self._model,
                 messages=[_to_param(message) for message in messages],
                 max_completion_tokens=self._max_output_tokens,
+                # Left out of the request entirely when not configured:
+                # `omit` is the SDK's sentinel for "do not send this field",
+                # which is not the same as sending null. A model that does
+                # not reason rejects the parameter, and the default for one
+                # that does is not this adapter's to choose.
+                reasoning_effort=self._reasoning_effort or omit,
             )
         except RETRYABLE as exc:
             raise TransientModelError(f"chat call failed: {exc}") from exc
@@ -118,20 +137,46 @@ class OpenAIChatModel:
         if not response.choices:
             raise TransientModelError("the model returned no choices")
 
-        content = response.choices[0].message.content
-        if content is None:
-            # Happens when the answer was cut off before any text, or was
-            # filtered. Retrying is reasonable; inventing text is not.
-            raise TransientModelError(
-                f"the model returned no content "
-                f"(finish_reason={response.choices[0].finish_reason})"
+        choice = response.choices[0]
+        self._log_usage(response)
+
+        content: str = choice.message.content or ""
+        if choice.finish_reason == "length" or not content.strip():
+            # Either the cap cut the answer off mid-sentence, or it was
+            # spent before any visible text was produced, which is what
+            # happens on a reasoning model with a budget set for prose.
+            # Both are the same operator-side problem and neither is worth
+            # retrying: the next identical call is cut off in the same place.
+            raise TruncatedAnswerError(
+                f"The answer was cut off at the {self._max_output_tokens}-token "
+                f"output limit (finish_reason={choice.finish_reason}, "
+                f"{self._completion_tokens(response)} completion tokens, "
+                f"{len(content)} characters of text). Raise "
+                f"LLM_MAX_OUTPUT_TOKENS, or lower the reasoning effort."
             )
 
-        if response.usage is not None:
-            logger.info(
-                "Chat call to %s: %d prompt + %d completion tokens",
-                self._model,
-                response.usage.prompt_tokens,
-                response.usage.completion_tokens,
-            )
         return content
+
+    @staticmethod
+    def _completion_tokens(response: ChatCompletion) -> int:
+        return response.usage.completion_tokens if response.usage else 0
+
+    def _log_usage(self, response: ChatCompletion) -> None:
+        """Log what the call cost, truncated or not.
+
+        Logged before the answer is checked, because a truncated call is
+        billed exactly like a useful one and a run has to be able to
+        account for every token it spent.
+        """
+        usage = response.usage
+        if usage is None:
+            return
+        details = getattr(usage, "completion_tokens_details", None)
+        reasoning = getattr(details, "reasoning_tokens", None)
+        logger.info(
+            "Chat call to %s: %d prompt + %d completion tokens%s",
+            self._model,
+            usage.prompt_tokens,
+            usage.completion_tokens,
+            f" (of which {reasoning} reasoning)" if reasoning else "",
+        )

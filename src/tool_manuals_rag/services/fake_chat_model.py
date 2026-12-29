@@ -33,6 +33,11 @@ PREFIX = "[fake model]"
 class FakeChatModel:
     """Quotes the first excerpt it is given and cites it."""
 
+    @property
+    def model_id(self) -> str:
+        """Named so that no report can be mistaken for a real model's."""
+        return "fake-first-excerpt"
+
     async def complete(self, messages: Sequence[Message], /) -> str:
         prompt = "\n".join(
             message.content for message in messages if message.role == "user"

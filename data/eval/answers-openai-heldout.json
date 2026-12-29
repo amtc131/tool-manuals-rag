@@ -1,0 +1,251 @@
+{
+  "chat_model": "gpt-5.6-luna",
+  "embedding_model": "text-embedding-3-small@256",
+  "min_score": 0.36,
+  "questions": 6,
+  "passed": 3,
+  "answerable": 5,
+  "unanswerable": 1,
+  "facts_correct": 2,
+  "citations_correct": 4,
+  "refusals_correct": 1,
+  "wrongly_refused": 1,
+  "language_correct": 5,
+  "truncated": 0,
+  "scored": 6,
+  "model_calls": 4,
+  "results": [
+    {
+      "id": "grinder-wheel-dressing",
+      "language": "en",
+      "question": "How often do the grinder wheels need dressing?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        [
+          "10 hours",
+          "10 hour"
+        ]
+      ],
+      "passed": false,
+      "truncated": false,
+      "fact_correct": false,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": false,
+      "missing_facts": [
+        [
+          "10 hours",
+          "10 hour"
+        ]
+      ],
+      "failure": "does not state: 10 hours / 10 hour; answered in es, question is in en",
+      "error": null,
+      "answer": "Las dos ruedas deben rectificarse cada 10 horas de uso, o antes si la superficie se abrillanta. [1] También hay que rectificarlas cuando la cara deje de estar escuadrada o las chispas comiencen a subir en lugar de caer. [3]",
+      "citations": [
+        {
+          "source": "bench-grinder-bg150.md",
+          "location": "Haldane BG-150 Bench Grinder > Maintenance"
+        },
+        {
+          "source": "bench-grinder-bg150.md",
+          "location": "Haldane BG-150 Bench Grinder > Operation"
+        }
+      ]
+    },
+    {
+      "id": "drill-clutch-hardwood",
+      "language": "en",
+      "question": "What clutch setting should I start with for hardwood?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "cordless-drill-vx200.md",
+      "expected_location_contains": "Operation",
+      "expected_answer_contains": [
+        [
+          "12"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "12 [1]",
+      "citations": [
+        {
+          "source": "cordless-drill-vx200.md",
+          "location": "Northwind VX-200 Cordless Drill > Operation"
+        }
+      ]
+    },
+    {
+      "id": "grinder-aluminium",
+      "language": "en",
+      "question": "Is it safe to grind aluminium on the grey wheel?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Safety",
+      "expected_answer_contains": [
+        [
+          "no",
+          "not",
+          "never"
+        ],
+        [
+          "glaze",
+          "glazes",
+          "glazing",
+          "burst",
+          "bursts",
+          "pores"
+        ]
+      ],
+      "passed": false,
+      "truncated": false,
+      "fact_correct": false,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "en",
+      "language_correct": true,
+      "missing_facts": [
+        [
+          "no",
+          "not",
+          "never"
+        ],
+        [
+          "glaze",
+          "glazes",
+          "glazing",
+          "burst",
+          "bursts",
+          "pores"
+        ]
+      ],
+      "failure": "does not state: no / not / never; glaze / glazes / glazing / burst / bursts / pores",
+      "error": null,
+      "answer": "لا، ليس آمنًا طحن الألمنيوم على العجلة الرمادية؛ فالمعدن اللين يسد مسامها وقد تتشقق أو تنفجر بسبب الحرارة الناتجة. [1]",
+      "citations": [
+        {
+          "source": "bench-grinder-bg150.md",
+          "location": "Haldane BG-150 Bench Grinder > Safety"
+        }
+      ]
+    },
+    {
+      "id": "wrench-final-torque-es",
+      "language": "es",
+      "question": "¿Puedo usar la llave de impacto para fijar el par final de un perno?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "impact-wrench-iw450.pdf",
+      "expected_location_contains": "page 2",
+      "expected_answer_contains": [
+        [
+          "no",
+          "not",
+          "never"
+        ],
+        [
+          "dinamométrica",
+          "torquímetro",
+          "torque wrench",
+          "llave de torque"
+        ]
+      ],
+      "passed": true,
+      "truncated": false,
+      "fact_correct": true,
+      "citation_correct": true,
+      "refused": false,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No. La IW-450 no puede mantener una especificación de par; úsala para apretar el sujetador y establece el par final con una llave dinamométrica calibrada. [1]",
+      "citations": [
+        {
+          "source": "impact-wrench-iw450.pdf",
+          "location": "page 2"
+        }
+      ]
+    },
+    {
+      "id": "grinder-spindle-thread-es",
+      "language": "es",
+      "question": "¿Qué tipo de rosca tiene la tuerca del husillo derecho del esmeril?",
+      "answerable": true,
+      "held_out": true,
+      "expected_source": "bench-grinder-bg150.md",
+      "expected_location_contains": "Maintenance",
+      "expected_answer_contains": [
+        [
+          "izquierda",
+          "izquierdo",
+          "left-hand",
+          "left hand",
+          "zurda"
+        ]
+      ],
+      "passed": false,
+      "truncated": false,
+      "fact_correct": false,
+      "citation_correct": false,
+      "refused": true,
+      "refusal_correct": false,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [
+        [
+          "izquierda",
+          "izquierdo",
+          "left-hand",
+          "left hand",
+          "zurda"
+        ]
+      ],
+      "failure": "refused a question the manuals do answer",
+      "error": null,
+      "answer": "No encontré eso en los manuales que tengo, así que no voy a adivinar. Prueba a reformular la pregunta, o comprueba si el manual correspondiente está en el índice.",
+      "citations": []
+    },
+    {
+      "id": "unanswerable-serial-es",
+      "language": "es",
+      "question": "¿Dónde está el número de serie del esmeril y cómo lo registro para la garantía?",
+      "answerable": false,
+      "held_out": true,
+      "expected_source": null,
+      "expected_location_contains": null,
+      "expected_answer_contains": [],
+      "passed": true,
+      "truncated": false,
+      "fact_correct": null,
+      "citation_correct": null,
+      "refused": true,
+      "refusal_correct": true,
+      "answered_in": "es",
+      "language_correct": true,
+      "missing_facts": [],
+      "failure": null,
+      "error": null,
+      "answer": "No encontré eso en los manuales que tengo, así que no voy a adivinar. Prueba a reformular la pregunta, o comprueba si el manual correspondiente está en el índice.",
+      "citations": []
+    }
+  ]
+}

@@ -23,3 +23,8 @@ data/index/
 # Generated evaluation reports. The README quotes the numbers that matter;
 # the files themselves go stale on every reingest.
 data/eval/report*.json
+
+# Answer reports from the fake model: free to regenerate, so not worth
+# keeping. The runs against the real model are kept, because they cost
+# money and are the evidence behind the numbers in the README.
+data/eval/answers-fake*

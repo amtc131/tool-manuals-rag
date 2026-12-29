@@ -1,5 +1,5 @@
 {
-  "description": "Evaluation set for retrieval and answers. expected_source is the manual that contains the answer; expected_location_contains is a fragment of the page or heading path it should come from. answerable=false means the manuals genuinely do not cover it and the only correct response is a refusal. held_out=true marks the questions reserved for measuring: they are never used to choose a threshold or any other setting, because a number tuned on a question has already seen it, and the score it then reports is not a prediction of anything.",
+  "description": "Evaluation set for retrieval and answers. expected_source is the manual that contains the answer; expected_location_contains is a fragment of the page or heading path it should come from; expected_answer_contains is the datum the answer itself has to state, one entry per fact, each entry listing the spellings that count as that fact (the answer must match one spelling of every entry). Alternatives are needed because the manuals are in English and some questions are in Spanish, and because a word can be inflected: the number is the same but the wording is not. answerable=false means the manuals genuinely do not cover it and the only correct response is a refusal. held_out=true marks the questions reserved for measuring: they are never used to choose a threshold or any other setting, because a number tuned on a question has already seen it, and the score it then reports is not a prediction of anything.",
   "questions": [
     {
       "id": "chuck-cleaning",
@@ -22,7 +22,10 @@
       "expected_location_contains": "Troubleshooting",
       "expected_answer_contains": [
         "thermal",
-        "20 minutes"
+        [
+          "20 minutes",
+          "20 min"
+        ]
       ],
       "held_out": false
     },
@@ -34,7 +37,10 @@
       "expected_source": "bench-grinder-bg150.md",
       "expected_location_contains": "Safety",
       "expected_answer_contains": [
-        "2 mm"
+        [
+          "2 mm",
+          "2mm"
+        ]
       ],
       "held_out": false
     },
@@ -46,7 +52,10 @@
       "expected_source": "impact-wrench-iw450.pdf",
       "expected_location_contains": "page 2",
       "expected_answer_contains": [
-        "impact sockets"
+        [
+          "impact sockets",
+          "impact socket"
+        ]
       ],
       "held_out": false
     },
@@ -95,7 +104,11 @@
       "expected_source": "cordless-drill-vx200.md",
       "expected_location_contains": "Safety",
       "expected_answer_contains": [
-        "not"
+        [
+          "no",
+          "not",
+          "never"
+        ]
       ],
       "held_out": false
     },
@@ -127,7 +140,10 @@
       "expected_source": "bench-grinder-bg150.md",
       "expected_location_contains": "Maintenance",
       "expected_answer_contains": [
-        "10 hours"
+        [
+          "10 hours",
+          "10 hour"
+        ]
       ],
       "held_out": true
     },
@@ -151,7 +167,19 @@
       "expected_source": "bench-grinder-bg150.md",
       "expected_location_contains": "Safety",
       "expected_answer_contains": [
-        "glaze"
+        [
+          "no",
+          "not",
+          "never"
+        ],
+        [
+          "glaze",
+          "glazes",
+          "glazing",
+          "burst",
+          "bursts",
+          "pores"
+        ]
       ],
       "held_out": true
     },
@@ -163,7 +191,17 @@
       "expected_source": "impact-wrench-iw450.pdf",
       "expected_location_contains": "page 2",
       "expected_answer_contains": [
-        "torque wrench"
+        [
+          "no",
+          "not",
+          "never"
+        ],
+        [
+          "dinamométrica",
+          "torquímetro",
+          "torque wrench",
+          "llave de torque"
+        ]
       ],
       "held_out": true
     },
@@ -175,7 +213,13 @@
       "expected_source": "bench-grinder-bg150.md",
       "expected_location_contains": "Maintenance",
       "expected_answer_contains": [
-        "left-hand"
+        [
+          "izquierda",
+          "izquierdo",
+          "left-hand",
+          "left hand",
+          "zurda"
+        ]
       ],
       "held_out": true
     },

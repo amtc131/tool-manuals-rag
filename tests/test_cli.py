@@ -359,3 +359,147 @@ def test_eval_retrieval_reports_file_and_section_separately(
     output = capsys.readouterr().out
     assert "right manual" in output
     assert "right section" in output
+
+
+ANSWER_QUESTIONS = {
+    "description": "one answerable question and one the manuals do not cover",
+    "questions": [
+        {
+            "id": "ok",
+            "language": "en",
+            "question": "how often do I clean the chuck",
+            "answerable": True,
+            "expected_source": "drill.md",
+            "expected_location_contains": "Maintenance",
+            "expected_answer_contains": ["50 hours"],
+        },
+        {
+            "id": "unanswerable",
+            "language": "en",
+            "question": "how do I bake sourdough bread at home",
+            "answerable": False,
+            "expected_source": None,
+            "expected_location_contains": None,
+            "expected_answer_contains": [],
+        },
+    ],
+}
+
+
+@pytest.fixture
+def answer_questions(tmp_path: Path) -> Path:
+    path = tmp_path / "answer-questions.json"
+    path.write_text(json.dumps(ANSWER_QUESTIONS), encoding="utf-8")
+    return path
+
+
+def test_eval_answers_sends_nothing_without_yes(
+    manuals_dir: Path,
+    index_dir: Path,
+    answer_questions: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The money gate. Exit code 2, not 0: a dry run is not a completed run,
+    and a script that treated it as one would report a score nobody measured.
+    """
+    _ingest(manuals_dir, index_dir)
+    capsys.readouterr()
+
+    exit_code = main(
+        [
+            "eval-answers",
+            "--index",
+            str(index_dir),
+            "--questions",
+            str(answer_questions),
+            "--set",
+            "all",
+        ]
+    )
+
+    assert exit_code == 2
+    output = capsys.readouterr().out
+    assert "Dry run" in output
+    assert "at most 2 chat completions" in output
+    assert "Nothing was sent" in output
+
+
+def test_eval_answers_writes_the_answers_to_read_and_to_compare(
+    manuals_dir: Path,
+    index_dir: Path,
+    answer_questions: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With the fake model this costs nothing, which is the point: the whole
+    command is exercised without a key."""
+    _ingest(manuals_dir, index_dir)
+    capsys.readouterr()
+    out = tmp_path / "answers.json"
+
+    exit_code = main(
+        [
+            "eval-answers",
+            "--index",
+            str(index_dir),
+            "--questions",
+            str(answer_questions),
+            "--set",
+            "all",
+            "--out",
+            str(out),
+            "--yes",
+        ]
+    )
+
+    output = capsys.readouterr().out
+    assert exit_code in (0, 1)
+    assert "right datum" in output
+    assert "right citation" in output
+    assert "refused" in output
+    assert "language" in output
+
+    assert out.is_file()
+    assert out.with_suffix(".md").is_file()
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["chat_model"] == "fake-first-excerpt"
+    # The whole answer is in the report: the numbers can be checked by reading.
+    assert saved["results"][0]["answer"]
+    readable = out.with_suffix(".md").read_text(encoding="utf-8")
+    assert "## ok" in readable
+    assert "## unanswerable" in readable
+
+
+def test_compare_answers_needs_no_index_and_no_backend(
+    manuals_dir: Path,
+    index_dir: Path,
+    answer_questions: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Comparing two saved runs reads files only, so it works with no key,
+    no index and no network."""
+    _ingest(manuals_dir, index_dir)
+    left = tmp_path / "left.json"
+    right = tmp_path / "right.json"
+    for out in (left, right):
+        main(
+            [
+                "eval-answers",
+                "--index",
+                str(index_dir),
+                "--questions",
+                str(answer_questions),
+                "--set",
+                "all",
+                "--out",
+                str(out),
+                "--yes",
+            ]
+        )
+    capsys.readouterr()
+
+    assert main(["compare-answers", str(left), str(right)]) == 0
+    output = capsys.readouterr().out
+    assert "ok" in output
+    assert "fixed by the right-hand run : 0" in output

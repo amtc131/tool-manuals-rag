@@ -28,6 +28,19 @@ class Message:
 class ChatModel(Protocol):
     """Anything able to turn a list of messages into an answer."""
 
+    @property
+    def model_id(self) -> str:
+        """Identifies the model, for logs and for evaluation reports.
+
+        Part of the port for the same reason it is part of Embeddings: a
+        saved report of what the application answered is worth nothing
+        without the name of the model that answered, since the next model
+        answers differently. Unlike the embedding model id, this one is not
+        written into the index: changing the chat model does not invalidate
+        any stored vector.
+        """
+        ...
+
     async def complete(self, messages: Sequence[Message], /) -> str:
         """Return the model's answer.
 

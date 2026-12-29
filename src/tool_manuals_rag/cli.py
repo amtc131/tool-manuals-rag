@@ -10,8 +10,14 @@ without authentication would let anyone fill the index and run up the bill.
     uv run python -m tool_manuals_rag.cli ask "how often do I clean the chuck"
     uv run python -m tool_manuals_rag.cli eval-retrieval
     uv run python -m tool_manuals_rag.cli eval-retrieval --set held-out
+    uv run python -m tool_manuals_rag.cli eval-answers --out run.json
     uv run python -m tool_manuals_rag.cli compare left.json right.json
+    uv run python -m tool_manuals_rag.cli compare-answers left.json right.json
     uv run python -m tool_manuals_rag.cli models
+
+`eval-answers` is the only command here that calls a chat model, so it is
+the only one that costs money per question. It prints what it is about to
+spend and stops unless --yes is given.
 
 Nothing here imports FastAPI: the builders come from composition.py, which
 the web application uses too.
@@ -31,6 +37,13 @@ from tool_manuals_rag.composition import (
 )
 from tool_manuals_rag.config import Settings, get_settings
 from tool_manuals_rag.errors import AppError, InvalidRequestError
+from tool_manuals_rag.rag.answer_evaluation import (
+    AnswerReport,
+    answers_as_json,
+    answers_as_markdown,
+    load_answers,
+    run_answer_report,
+)
 from tool_manuals_rag.rag.documents import Chunk
 from tool_manuals_rag.rag.evaluation import (
     Comparison,
@@ -133,12 +146,43 @@ def _parser() -> argparse.ArgumentParser:
         "--json-out", type=Path, default=None, help="Also write the full report here."
     )
 
+    answers_command = commands.add_parser(
+        "eval-answers",
+        parents=[common],
+        help="Score the answers themselves. Calls the chat model; costs money.",
+    )
+    answers_command.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
+    answers_command.add_argument(
+        "--set", choices=("tuning", "held-out", "all"), default="tuning"
+    )
+    answers_command.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help=(
+            "Where to write the full report. A readable .md is written "
+            "beside it with the same stem."
+        ),
+    )
+    answers_command.add_argument(
+        "--yes",
+        action="store_true",
+        help="Run it. Without this the command only prints what it would spend.",
+    )
+
     compare_command = commands.add_parser(
         "compare",
         help="Put two saved eval reports side by side, question by question.",
     )
     compare_command.add_argument("left", type=Path, help="Baseline report.")
     compare_command.add_argument("right", type=Path, help="Report to compare.")
+
+    compare_answers_command = commands.add_parser(
+        "compare-answers",
+        help="Put two saved answer reports side by side, question by question.",
+    )
+    compare_answers_command.add_argument("left", type=Path, help="Baseline report.")
+    compare_answers_command.add_argument("right", type=Path, help="Report to compare.")
 
     commands.add_parser(
         "models", parents=[common], help="List the models the API key can reach."
@@ -193,8 +237,21 @@ def main(argv: list[str] | None = None) -> int:
                     question_set=args.set,
                 )
             )
+        if args.command == "eval-answers":
+            return asyncio.run(
+                _eval_answers(
+                    settings,
+                    index_dir,
+                    args.questions,
+                    args.out,
+                    question_set=args.set,
+                    confirmed=args.yes,
+                )
+            )
         if args.command == "compare":
             return _compare(args.left, args.right)
+        if args.command == "compare-answers":
+            return _compare_answers(args.left, args.right)
         if args.command == "models":
             return asyncio.run(_models(settings))
     except AppError as exc:
@@ -414,6 +471,246 @@ def _print_per_question(report: RetrievalReport) -> None:
             f"  {question.id:<24} {question.language:<5} {manual:>7} "
             f"{section:>8} {top:>8}  {mark}{held}"
         )
+
+
+async def _eval_answers(
+    settings: Settings,
+    index_dir: Path,
+    questions_path: Path,
+    out: Path | None,
+    *,
+    question_set: str = "tuning",
+    confirmed: bool = False,
+) -> int:
+    """Score the answers. The only command here that calls a chat model.
+
+    Refuses to run without --yes, and prints what it would spend first. The
+    check is deliberately in the command and not in the service: the service
+    answers one question when a user asks it, which is the point of the
+    application; running sixteen of them in a row to produce a number is an
+    operator's decision about money.
+    """
+    questions = load_questions(questions_path, held_out=QUESTION_SETS[question_set])
+    if not questions:
+        raise InvalidRequestError(
+            f"No questions in {questions_path} for set {question_set!r}."
+        )
+
+    chat_model = build_chat_model(settings)
+    embeddings = build_embeddings(settings)
+
+    print(f"Chat model:      {chat_model.model_id}")
+    print(f"Embedding model: {embeddings.model_id}")
+    print(f"Question set:    {question_set} ({len(questions)} questions)")
+    print(f"Relevance floor: {settings.min_score}")
+    print(f"Top-k:           {settings.retrieval_limit}")
+    print()
+
+    if not confirmed:
+        # Say what it would cost, send nothing, and exit non-zero so a
+        # script cannot mistake a dry run for a completed one.
+        print(
+            f"Dry run. This would make at most {len(questions)} chat "
+            f"completions, one per question; questions whose retrieval "
+            f"returns nothing are refused without a call.\n"
+            f"Nothing was sent. Re-run with --yes to spend it."
+        )
+        return 2
+
+    service = ChatService(
+        model=chat_model,
+        retriever=_retriever_at(settings, index_dir),
+        timeout_seconds=settings.llm_timeout_seconds,
+        total_timeout_seconds=settings.llm_total_timeout_seconds,
+        max_attempts=settings.llm_max_attempts,
+        retry_backoff_seconds=settings.llm_retry_backoff_seconds,
+    )
+    report = await run_answer_report(service, questions)
+
+    answerable = len(report.answerable)
+    unanswerable = len(report.unanswerable)
+    print(f"passed            : {report.passed_count}/{len(report.results)}")
+    print(f"model calls (min) : {report.model_calls}")
+    print(f"truncated         : {report.truncated}")
+    print()
+    print(f"answerable        : {answerable} questions")
+    print(f"  right datum     : {report.facts_correct}/{answerable}")
+    print(f"  right citation  : {report.citations_correct}/{answerable}")
+    print(f"  wrongly refused : {report.wrongly_refused}/{answerable}")
+    print(f"unanswerable      : {report.refusals_correct}/{unanswerable} refused")
+    print(
+        f"language          : {report.language_correct}/{len(report.scored)} "
+        f"answered in the language of the question"
+    )
+
+    if report.failures:
+        print(f"\nFailures ({len(report.failures)}):")
+        for result in report.failures:
+            held = " [held out]" if result.question.held_out else ""
+            print(f"\n  [{result.question.id}]{held} {result.question.question}")
+            print(f"    {result.failure}")
+    else:
+        print("\nNo failures.")
+
+    _print_answers_per_question(report)
+
+    if out:
+        written = _write_answer_report(
+            report,
+            out,
+            chat_model=chat_model.model_id,
+            embedding_model=embeddings.model_id,
+            min_score=settings.min_score,
+        )
+        for path in written:
+            print(f"\nWritten to {path}")
+
+    return 0 if not report.failures else 1
+
+
+def _write_answer_report(
+    report: AnswerReport,
+    out: Path,
+    *,
+    chat_model: str,
+    embedding_model: str,
+    min_score: float,
+) -> list[Path]:
+    """Save the run twice: once to compare, once to read."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    markdown_path = out.with_suffix(".md")
+    out.write_text(
+        answers_as_json(
+            report,
+            chat_model=chat_model,
+            embedding_model=embedding_model,
+            min_score=min_score,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    markdown_path.write_text(
+        answers_as_markdown(
+            report,
+            chat_model=chat_model,
+            embedding_model=embedding_model,
+            min_score=min_score,
+        ),
+        encoding="utf-8",
+    )
+    return [out, markdown_path]
+
+
+def _print_answers_per_question(report: AnswerReport) -> None:
+    """One row per question, one column per check.
+
+    The four checks are kept apart here for the same reason the report keeps
+    them apart: a single pass/fail column cannot say whether the answer was
+    wrong, the citation was wrong, or only the language was.
+    """
+    print("\nPer question (datum / citation / refusal / language):")
+    print(
+        f"  {'id':<26} {'lang':<5} {'datum':>6} {'cite':>6} {'refuse':>7} "
+        f"{'lang':>6}  result"
+    )
+    for result in report.results:
+        question = result.question
+        held = " (held out)" if question.held_out else ""
+        print(
+            f"  {question.id:<26} {question.language:<5} "
+            f"{_verdict_cell(result.fact_correct):>6} "
+            f"{_verdict_cell(result.citation_correct):>6} "
+            f"{_verdict_cell(result.refusal_correct):>7} "
+            f"{_verdict_cell(result.language_correct):>6}  "
+            f"{'pass' if result.passed else 'FAIL'}{held}"
+        )
+
+
+def _verdict_cell(value: bool | None) -> str:
+    """How one of the four checks reads in a table cell."""
+    if value is None:
+        return "n/a"
+    return "ok" if value else "FAIL"
+
+
+def _compare_answers(left_path: Path, right_path: Path) -> int:
+    """Two answer runs of the same questions, lined up by id.
+
+    Reads saved reports, so comparing two relevance floors costs nothing
+    beyond the two runs that produced them.
+    """
+    left = load_answers(left_path)
+    right = load_answers(right_path)
+    left_by_id = {str(r["id"]): r for r in _results_of(left)}
+    right_by_id = {str(r["id"]): r for r in _results_of(right)}
+    shared = [rid for rid in left_by_id if rid in right_by_id]
+    if not shared:
+        raise InvalidRequestError(
+            "The two reports have no question in common. They were probably "
+            "run on different question sets."
+        )
+
+    print(
+        f"left : floor {left['min_score']}  model {left['chat_model']}  "
+        f"({left_path})"
+    )
+    print(
+        f"right: floor {right['min_score']}  model {right['chat_model']}  "
+        f"({right_path})"
+    )
+    print()
+    header = (
+        f"  {'id':<26} {'lang':<5} | {'datum':>5} {'cite':>5} {'result':>7} "
+        f"| {'datum':>5} {'cite':>5} {'result':>7} | moved"
+    )
+    print(header)
+    print("  " + "-" * (len(header) - 2))
+
+    fixed: list[str] = []
+    broke: list[str] = []
+    for question_id in shared:
+        cells = []
+        for side in (left_by_id[question_id], right_by_id[question_id]):
+            cells.append(
+                (
+                    _verdict_cell(_as_bool(side["fact_correct"])),
+                    _verdict_cell(_as_bool(side["citation_correct"])),
+                    "pass" if side["passed"] else "FAIL",
+                )
+            )
+        left_passed = bool(left_by_id[question_id]["passed"])
+        right_passed = bool(right_by_id[question_id]["passed"])
+        moved = ""
+        if left_passed != right_passed:
+            moved = "FIXED" if right_passed else "BROKE"
+            (fixed if right_passed else broke).append(question_id)
+        held = "*" if left_by_id[question_id].get("held_out") else " "
+        print(
+            f"{held} {question_id:<26} "
+            f"{str(left_by_id[question_id]['language']):<5} "
+            f"| {cells[0][0]:>5} {cells[0][1]:>5} {cells[0][2]:>7} "
+            f"| {cells[1][0]:>5} {cells[1][1]:>5} {cells[1][2]:>7} | {moved}"
+        )
+
+    print("\n  * = held out (never used for tuning)")
+    print(f"\nfixed by the right-hand run : {len(fixed)} {fixed}")
+    print(f"broken by it                : {len(broke)} {broke}")
+    only_in_one = sorted(set(left_by_id) ^ set(right_by_id))
+    if only_in_one:
+        print(f"only in one report          : {only_in_one}")
+    return 0
+
+
+def _results_of(report: dict[str, object]) -> list[dict[str, object]]:
+    """The per-question rows of a saved report, typed for the checker."""
+    results = report["results"]
+    assert isinstance(results, list)
+    return [row for row in results if isinstance(row, dict)]
+
+
+def _as_bool(value: object) -> bool | None:
+    """A saved three-valued check, back from JSON."""
+    return None if value is None else bool(value)
 
 
 def _compare(left_path: Path, right_path: Path) -> int:

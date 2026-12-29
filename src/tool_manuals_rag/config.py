@@ -21,6 +21,15 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 #: fake (hashing bag-of-words): no floor separates anything, because the
 #: score measures word overlap rather than relevance. 0.15 is kept because
 #: it costs nothing and drops the obviously unrelated.
+#: How hard a reasoning model is asked to think. Spelled out here rather
+#: than imported from the OpenAI SDK, which this module must not load: the
+#: fake path has to work with no SDK installed at all. pydantic validates
+#: the value, so a typo in the environment fails at startup instead of
+#: being rejected by the API one call later.
+ReasoningEffort = Literal[
+    "none", "minimal", "low", "medium", "high", "xhigh", "max"
+]
+
 DEFAULT_MIN_SCORE: Final[dict[str, float]] = {
     "fake": 0.15,
     "openai": 0.36,
@@ -56,6 +65,18 @@ class Settings(BaseSettings):
     # number that bounds how long a client waits.
     llm_total_timeout_seconds: float = Field(default=45.0, gt=0)
     llm_max_attempts: int = Field(default=3, ge=1, le=5)
+    #: Hard cap on what one answer can cost. On a model that reasons, this
+    #: budget covers the reasoning tokens too, so a cap set for two or
+    #: three sentences can be spent entirely on reasoning and return
+    #: nothing; that is reported as a truncated answer, not a wrong one.
+    llm_max_output_tokens: int = Field(default=600, gt=0, le=4000)
+    #: How hard the model is asked to think, when it is a model that can be
+    #: told. None leaves the parameter out of the request, which is what a
+    #: model without the setting needs. The answers wanted here are two or
+    #: three sentences quoted from excerpts already selected by retrieval,
+    #: which is not work that reasoning improves, and every reasoning token
+    #: is billed as output.
+    llm_reasoning_effort: ReasoningEffort | None = None
     llm_retry_backoff_seconds: float = Field(default=0.5, ge=0)
 
     # Where manuals are read from and where the index is written.
