@@ -16,18 +16,27 @@ from typing import Sequence
 
 from openai import (
     APIConnectionError,
+    APIStatusError,
     APITimeoutError,
     AsyncOpenAI,
+    AuthenticationError,
     InternalServerError,
+    NotFoundError,
+    PermissionDeniedError,
     RateLimitError,
 )
 
-from tool_manuals_rag.errors import TransientModelError
+from tool_manuals_rag.errors import AppError, TransientModelError
 
 logger = logging.getLogger(__name__)
 
 #: Failures that may succeed if the call is made again.
 RETRYABLE = (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError)
+
+#: Failures that will never succeed by trying again: the key, the project's
+#: access, or the model id is wrong. Retrying these wastes time and hides
+#: the cause, so they are reported as what they are.
+PERMANENT = (AuthenticationError, PermissionDeniedError, NotFoundError)
 
 #: How many texts go in one request. The API accepts far more, but a
 #: smaller batch keeps a single failure from costing much and keeps each
@@ -82,6 +91,19 @@ class OpenAIEmbeddings:
         (vector,) = await self._embed([text])
         return vector
 
+    def _permanent_failure_message(self, exc: APIStatusError) -> str:
+        """What to tell someone whose key cannot reach this model.
+
+        Names the model and the command that lists what the key can reach,
+        because that is the next thing they need. Never includes the key.
+        """
+        return (
+            f"OpenAI refused the request with HTTP {exc.status_code} for model "
+            f"{self._model!r}: {exc.message} "
+            f"Check which models this key can reach with: "
+            f"python -m tool_manuals_rag.cli models"
+        )
+
     async def _embed(self, texts: list[str]) -> list[list[float]]:
         """One request, with OpenAI's failures mapped onto our vocabulary."""
         try:
@@ -92,6 +114,15 @@ class OpenAIEmbeddings:
             )
         except RETRYABLE as exc:
             raise TransientModelError(f"embedding call failed: {exc}") from exc
+        except PERMANENT as exc:
+            raise AppError(self._permanent_failure_message(exc)) from exc
+        except APIStatusError as exc:
+            # Some other 4xx. Not retryable either, and the message from the
+            # API is more useful than a traceback.
+            raise AppError(
+                f"The embeddings API refused the request with HTTP "
+                f"{exc.status_code}: {exc.message}"
+            ) from exc
 
         if len(response.data) != len(texts):
             raise TransientModelError(

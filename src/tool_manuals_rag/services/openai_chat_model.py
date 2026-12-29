@@ -14,9 +14,13 @@ from typing import Sequence
 
 from openai import (
     APIConnectionError,
+    APIStatusError,
     APITimeoutError,
     AsyncOpenAI,
+    AuthenticationError,
     InternalServerError,
+    NotFoundError,
+    PermissionDeniedError,
     RateLimitError,
 )
 from openai.types.chat import (
@@ -26,7 +30,7 @@ from openai.types.chat import (
     ChatCompletionUserMessageParam,
 )
 
-from tool_manuals_rag.errors import TransientModelError
+from tool_manuals_rag.errors import ModelUnavailableError, TransientModelError
 from tool_manuals_rag.services.chat_model import Message
 
 logger = logging.getLogger(__name__)
@@ -35,6 +39,12 @@ logger = logging.getLogger(__name__)
 #: notably BadRequestError and AuthenticationError, is a mistake in the
 #: request or the configuration and is left to propagate on the first try.
 RETRYABLE = (RateLimitError, InternalServerError, APITimeoutError, APIConnectionError)
+
+#: Failures that will never succeed by trying again: the key, the project's
+#: access, or the model id is wrong. Raised as ModelUnavailableError rather
+#: than TransientModelError so ChatService stops instead of retrying three
+#: times against a door that is locked.
+PERMANENT = (AuthenticationError, PermissionDeniedError, NotFoundError)
 
 #: Cap on the answer length. Answers are two or three sentences by
 #: instruction; this is the backstop that bounds what one call can cost.
@@ -83,6 +93,27 @@ class OpenAIChatModel:
             )
         except RETRYABLE as exc:
             raise TransientModelError(f"chat call failed: {exc}") from exc
+        except PERMANENT as exc:
+            logger.error(
+                "OpenAI refused the request for model %r with HTTP %s",
+                self._model,
+                exc.status_code,
+            )
+            raise ModelUnavailableError(
+                f"The chat model {self._model!r} is not available to this key. "
+                f"Check which models it can reach with: "
+                f"python -m tool_manuals_rag.cli models"
+            ) from exc
+        except APIStatusError as exc:
+            # Some other 4xx, such as a malformed request. Not retryable.
+            logger.error(
+                "OpenAI rejected the request with HTTP %s: %s",
+                exc.status_code,
+                exc.message,
+            )
+            raise ModelUnavailableError(
+                f"OpenAI rejected the request with HTTP {exc.status_code}."
+            ) from exc
 
         if not response.choices:
             raise TransientModelError("the model returned no choices")

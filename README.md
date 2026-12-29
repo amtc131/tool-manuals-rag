@@ -30,7 +30,7 @@ LangGraph.
   promedio.
 - Adaptadores de OpenAI para chat y embeddings, con backends de embeddings
   intercambiables y directorios de índice separados.
-- 238 tests y mypy en modo estricto. El conjunto no puede salir a la red: hay
+- 250 tests y mypy en modo estricto. El conjunto no puede salir a la red: hay
   un guardia de sockets que lo impide y un test que lo comprueba.
 
 Todavía **no** existen: agente con LangGraph, memoria por `thread_id`,
@@ -469,8 +469,54 @@ otro falla. Para OpenAI el `model_id` incluye las dimensiones
 (`text-embedding-3-small@256`): el mismo modelo con otro número de dimensiones
 produce vectores que tampoco son comparables.
 
-> **Los resultados con embeddings reales todavía no están medidos.** Esta
-> sección se completará cuando se haya ejecutado la comparación.
+### Estado de la comparación: bloqueada, y por qué
+
+La comparación con embeddings reales **no se pudo ejecutar**. La clave
+disponible alcanza solo dos modelos de chat, y ningún modelo de embeddings:
+
+```
+$ python -m tool_manuals_rag.cli models
+gpt-5.6-luna
+gpt-5.6-terra
+
+$ python -m tool_manuals_rag.cli ingest --embeddings openai
+error: OpenAI refused the request with HTTP 403 for model
+'text-embedding-3-small': ... does not have access to model
+'text-embedding-3-small' Check which models this key can reach with:
+python -m tool_manuals_rag.cli models
+```
+
+Lo comprobé también con `text-embedding-3-large` y `text-embedding-ada-002`:
+los tres devuelven 403. No es un problema de configuración de este proyecto, es
+que el proyecto de OpenAI no tiene habilitado ningún modelo de embeddings.
+
+La ingesta falló sin dejar nada a medias: `data/index/openai/` no llegó a
+crearse, y el índice falso quedó intacto. Un 403 no consume tokens, así que el
+intento no costó nada.
+
+**Para desbloquearlo** hace falta habilitar un modelo de embeddings en el
+proyecto de OpenAI (en la configuración del proyecto, no en el código). Después,
+`ingest --embeddings openai` y `eval-retrieval --embeddings openai` funcionan sin
+cambiar una línea.
+
+Mientras tanto, cualquier cifra sobre embeddings reales en este README sería
+inventada, así que no hay ninguna.
+
+### Lo que el 403 sí dejó arreglado
+
+Ese fallo real destapó un defecto: los adaptadores mapeaban solo los errores
+reintentables, así que un 403 salía de la CLI como traceback crudo, saltándose
+por completo el contrato de errores. Ahora los fallos permanentes
+(`AuthenticationError`, `PermissionDeniedError`, `NotFoundError`) se distinguen
+de los transitorios:
+
+- En embeddings se convierten en `AppError`, que la CLI imprime como un mensaje
+  en `stderr` con el nombre del modelo y el comando que lista los disponibles.
+- En chat se convierten en `ModelUnavailableError`, no en `TransientModelError`,
+  para que `ChatService` **no** reintente: tres intentos contra una puerta
+  cerrada son tres veces la espera por la misma respuesta.
+
+Ningún mensaje incluye la clave; hay un test que lo comprueba.
 
 ## Tests y tipos
 
@@ -660,9 +706,12 @@ comprobarlos ahí antes de confiar en una cifra, porque cambian.
 
 ## Límites conocidos
 
-- **La calidad con embeddings reales no está medida.** Los adaptadores de
-  OpenAI están escritos y con tipos comprobados, pero nunca se han ejecutado.
-  Cualquier afirmación sobre cómo se comportan sería una suposición.
+- **La calidad con embeddings reales no está medida, y no por falta de
+  intento.** El adaptador se ejecutó contra la API real y recibió un 403: el
+  proyecto de OpenAI no tiene acceso a ningún modelo de embeddings. Lo que está
+  probado es el camino de error, no el camino feliz.
+- El adaptador de chat de OpenAI nunca se ha ejecutado. Sus tests cubren el
+  mapeo de errores con excepciones inyectadas, no una respuesta real.
 - `FakeEmbeddings` no entiende el significado de las palabras. Es una bolsa de
   palabras con signo por hashing, así que encuentra coincidencias léxicas pero
   los sinónimos le resultan ajenos, y **no cruza idiomas**: las 3 preguntas en
